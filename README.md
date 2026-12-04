@@ -1,5 +1,7 @@
 # agriSimulation
 
+[![CI](https://github.com/mahi80/Dummy/actions/workflows/ci.yml/badge.svg)](https://github.com/mahi80/Dummy/actions/workflows/ci.yml)
+
 A working simulation of an AI-led lending platform for an Indian bank, for farmers and
 small businesses, with two sides in one app:
 
