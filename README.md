@@ -49,17 +49,19 @@ products for each sector, using internal and external data under proper controls
 with KYC and loan approval as close to straight through as possible, on a
 greenfield platform that connects to the bank's systems and outside sources.
 
+Paths in the last column are under `src/agrisim/`.
+
 | The brief asks for | What this build does | Where |
 |---|---|---|
 | New SME lending across sectors | Six products for five sectors: crop farming, dairy and poultry, registered SMEs, micro businesses and shops. The chat asks who the applicant is, then the sector, the purpose and the amount, and only then recommends the product that fits and says why. | `rules/*.json` (`offering`), `intake/catalogue.py` |
 | A focus on agriculture | Crop loan sized by scale of finance on acres verified in the land and crop records; tractor loan with instalments after harvest; dairy and poultry limits per animal, checked against the milk society passbook. | `rules/engine.py`, `sot/land_records.py`, `journey/tailor.py` |
-| AI that pre-approves loans | A LangGraph journey gathers the data, checks the documents, tailors and decides. A clean file gets an offer and a Key Fact Statement within seconds, with no person. The decision itself is made by the rule engine; language models only talk to the applicant and draft the memo. | `journey/graph.py`, `rules/engine.py` |
+| AI that pre-approves loans | A LangGraph journey gathers the data, checks the documents, tailors and decides. A clean file gets an offer and a Key Fact Statement within seconds, with no person. The decision itself is made by the rule engine; a language model only reads (free-text answers, documents, photos of documents) and words things (messages, the memo), always on masked data, and every value it gives is checked. | `journey/graph.py`, `rules/engine.py` |
 | Managing risk | Scorecard, hard stops and referral rules per product; CIBIL-style bureau report with 24 months of payment history; conduct of existing loans; GST turnover checked against what was declared; document checks; a missing source becomes a named gap that sends the file to a person, never a guess. | `rules/*.json`, `rules/features.py`, `documents/kinds.py` |
 | Personalised products for each sector | Each product has its own questions, documents, limit method and repayment options. Repayments are fitted to the borrower's cash flow: half-yearly after harvest, monthly for steady income, a cash credit limit for a shop with steady sales. Other products that fit are listed. | `journey/tailor.py`, `rules/engine.py` |
 | Internal data sources | Core banking (accounts, monthly inflows, customer onboarding) and the loan system (existing loans, booking, payout). | `sot/core_banking.py`, `sot/loan_system.py` |
 | External data sources | Central KYC and watchlists, credit bureau, land and crop records, scale of finance, GST network and Udyam registry, each simulated as a "system of truth" behind the service bus. | `sot/kyc_registry.py`, `sot/credit_bureau.py`, `sot/land_records.py`, `sot/business_registry.py` |
-| Controls and regulation | Consent per purpose before any data is read; Key Fact Statement and cooling-off before booking; human review of every referral; agents are refused the tools that write; every step and tool call in a hash-chained audit log; each reason cites its policy clause. Shaped on Indian digital-lending practice, simplified. | `journey/gateway.py`, `stores/`, `documents/policy_texts.py` |
-| Straight-through KYC | PAN onboarding, central KYC lookup, name match, watchlist screening and periodic-update checks run automatically; uploaded PAN and Aadhaar are read and matched. Only exceptions go to a person. | `journey/graph.py` (`onboard`, `kyc`), `documents/kinds.py` |
+| Controls and regulation | Consent per purpose before any data is read; Key Fact Statement and cooling-off before booking; human review of every referral; agents are refused the tools that write; every step and tool call in a hash-chained audit log; each reason cites its policy clause; NVIDIA NeMo Guardrails on every message (prompt injection, SQL, other people's data, off-topic requests are refused); personal data masked before any model call. Shaped on Indian digital-lending practice, simplified. | `journey/gateway.py`, `guard/`, `stores/`, `documents/policy_texts.py` |
+| Straight-through KYC | PAN onboarding, central KYC lookup, name match, watchlist screening and periodic-update checks run automatically; uploaded PAN and Aadhaar, including photos and scans, are read as they arrive and matched with the answers, and a mismatch can be corrected on the spot. Only exceptions go to a person. | `journey/graph.py` (`onboard`, `kyc`), `documents/reading.py`, `documents/kinds.py` |
 | Straight-through loan approval | Green lane: offer, acceptance, booking and payout with no person. Amber goes to the underwriter desk with the memo, the evidence and the reasons; decline gives reasons and offers a review. | `journey/graph.py`, `web/` |
 | A greenfield platform | A stack of its own: a Next.js app, a FastAPI JSON API, LangGraph journey, PostgreSQL with pgvector, MongoDB for rules, files for PDFs, all in Docker Compose. | `docker-compose.yml` |
 | Connecting to the bank and outside sources | The journey reaches every system through MCP servers, and they reach it only through an enterprise service bus with a catalogue, an access list per caller and consent headers. Replacing a simulated system with a real adapter behind the bus changes nothing above it. | `mcp_servers/`, `esb/app.py` |
@@ -166,8 +168,10 @@ The reasoning, and what each replaces, is in [docs/WHY.md](docs/WHY.md).
 
 ## Run it
 
+Needs Docker (Docker Desktop on Windows and macOS, with WSL integration on Windows).
+
 ```bash
-git clone https://github.com/mahi80/agriSimulation.git
+git clone https://github.com/mahi80/Dummy.git agriSimulation
 cd agriSimulation
 cp .env.example .env          # optional: a model key, Google sign-in, Gmail for emails
 docker compose up --build
@@ -178,3 +182,11 @@ ways to run it, Google sign-in, the optional settings and deploying on Render ar
 [docs/RUNNING.md](docs/RUNNING.md); a tour and how each part works, in
 [docs/GUIDE.md](docs/GUIDE.md); the controls on the agents, in
 [docs/AGENT_CONTROLS.md](docs/AGENT_CONTROLS.md).
+
+## Tests
+
+268 tests cover the journey, the rules, the MCP servers and bus, the guardrails and
+masking, document reading, the chat and the API. CI runs them on every push, against
+real PostgreSQL and MongoDB too, with lint and a build of the app. To run them
+locally: `make test`, or `make test-db` for the database tests; see
+[docs/RUNNING.md](docs/RUNNING.md#tests).
