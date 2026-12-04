@@ -44,6 +44,9 @@ services:
       # every signed-in Google user may.
       - key: AGRISIM_UNDERWRITERS
         sync: false
+      # Optional: an address shown on the public privacy page.
+      - key: AGRISIM_CONTACT_EMAIL
+        sync: false
     # The free plan has no persistent disk, so PDFs are lost on restart or redeploy
     # (their records and checksums stay in PostgreSQL). On a paid plan, keep them:
     # disk:

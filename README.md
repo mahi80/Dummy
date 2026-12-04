@@ -11,7 +11,37 @@ servers**, and the MCP servers reach the bank only through a simulated
 **enterprise service bus** with simulated **systems of truth** behind it. Every
 customer, loan, score and policy here is synthetic.
 
-![The desk: applications by where they are](docs/desk.png)
+[![Watch the two-minute narrated walkthrough](docs/walkthrough-poster.jpg)](docs/walkthrough.mp4)
+
+*A two-minute narrated walkthrough (MP4, with sound). Click the picture to open it.
+The script is in [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).*
+
+## Architecture
+
+```mermaid
+flowchart LR
+    people(["Applicant and underwriter"])
+    console["Console: FastAPI, Jinja, HTMX"]
+    journey["Journey: LangGraph graph, rule engine, tool gateway"]
+    mcp["Five MCP servers"]
+    bus["Enterprise service bus"]
+    sot["Simulated systems of truth"]
+    pg[("PostgreSQL with pgvector")]
+    mongo[("MongoDB: rules")]
+    files[("Files: PDFs")]
+
+    people --> console --> journey --> mcp --> bus --> sot
+    journey -.-> pg
+    journey -.-> mongo
+    journey -.-> files
+```
+
+The journey never calls a bank system directly. The gateway checks consent, limits
+agents to read-only tools, times out and retries calls, and writes every attempt to
+the audit log. Each MCP server may reach only its own family of bus services.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the full picture: components, the
+journey's states, a tool call step by step, the data model, failure handling and
+the reasons behind the main design choices.
 
 ## What is in the box
 
@@ -105,6 +135,8 @@ want the databases in Docker and the code on your machine.
    source is down, so the assistant retries, then asks her for a land record
    extract. Upload any PDF, then approve the case as the underwriter and accept
    the offer in the chat.
+![The desk: applications by where they are](docs/desk.png)
+
 4. **Systems.** Make `agri.land.get.v1` fail its next two calls and send a clean
    application: the third attempt succeeds and the case still goes straight through.
 5. **Rules.** The active rule set, as read from MongoDB for every decision.
@@ -232,11 +264,19 @@ Any Google account with a verified email can sign in. Without a Google client th
 console uses a demo sign-in that takes your word for your name, which is fine on
 your own machine and wrong anywhere else.
 
-1. In Google Cloud Console, create an OAuth client of type *Web application*.
+1. In Google Cloud Console, open *Google Auth Platform*, set the app up as
+   *External*, and create an OAuth client of type *Web application*.
 2. Add the redirect address: `http://localhost:8000/auth/callback` for local use,
    and `https://<your-service>.onrender.com/auth/callback` for Render.
 3. Copy `.env.example` to `.env` and fill in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 4. `docker compose up` again.
+
+While the Google app is in *Testing*, only the test users you list there can sign
+in. To open it to any Google account, publish it: Google first wants a home page
+address and a privacy policy address on the *Branding* page. Once the console is
+deployed, those are `https://<your-service>.onrender.com/login` and
+`https://<your-service>.onrender.com/privacy`. Until Google has verified the app, it
+caps sign-ins at 100 accounts.
 
 | Setting | Effect |
 |---|---|
@@ -244,6 +284,7 @@ your own machine and wrong anywhere else.
 | `AGRISIM_ALLOWED_DOMAINS` | Narrow sign-in to these email domains. Empty: any Google account. |
 | `AGRISIM_UNDERWRITERS` | Emails that may approve or reject. Empty: every signed-in user. |
 | `AGRISIM_SESSION_SECRET` | Signs the session cookie. Empty: a new one at each start. |
+| `AGRISIM_CONTACT_EMAIL` | An address shown on the public privacy page. Optional. |
 
 ## Optional models
 
@@ -285,7 +326,7 @@ src/agrisim/
   stores/        PostgreSQL, MongoDB, files, in-memory stand-ins
   documents/     PDFs, policy texts, chunking, embeddings
   web/           console: routes, sign-in, templates, styles
-tests/           163 tests
+tests/           164 tests
 ```
 
 ## Tests

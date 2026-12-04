@@ -55,6 +55,19 @@ def test_the_health_check_needs_no_sign_in(client):
     assert client.get("/healthz").json() == {"status": "ok"}
 
 
+def test_the_privacy_page_is_public_and_says_what_is_kept(settings):
+    with TestClient(create_web_app(settings), follow_redirects=False) as client:
+        page = client.get("/privacy")
+        assert page.status_code == 200 and "What is kept about you" in page.text
+        assert "demo sign-in" in page.text and "mailto:" not in page.text
+        assert 'href="/privacy"' in client.get("/login").text
+    named = replace(settings, auth="google", contact_email="desk@example.com")
+    with TestClient(create_web_app(named), follow_redirects=False) as client:
+        page = client.get("/privacy").text
+        assert "receives your name and email address from Google" in page
+        assert 'href="mailto:desk@example.com"' in page
+
+
 @pytest.mark.parametrize(
     "path", ["/", "/queue", "/rules", "/policy", "/systems", "/partials/board"]
 )

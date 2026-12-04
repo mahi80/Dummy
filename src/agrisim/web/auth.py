@@ -129,6 +129,20 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
             request.session[SESSION_NEXT] = safe_next(next)
         return login_page(request)
 
+    @router.get("/privacy")
+    async def privacy(request: Request):
+        """Public: what the console keeps about the people who sign in."""
+        return templates.TemplateResponse(
+            request,
+            "privacy.html",
+            {
+                "contact": settings.contact_email,
+                "google": mode == "google",
+                "user": current_user(request),
+                "csrf": csrf_token(request) if current_user(request) else None,
+            },
+        )
+
     @router.get("/auth/google")
     async def auth_google(request: Request):
         if google is None:

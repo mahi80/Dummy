@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Privacy | Crop Loan Desk{% endblock %}
+{% block content %}
+<section class="narrow">
+  <h1>Privacy</h1>
+  <p class="lead">Crop Loan Desk is a simulation of a bank's crop-lending desk. Every customer, loan, score and policy in it is synthetic. The only real personal data it handles is about the people who sign in.</p>
+
+  <h2>What is kept about you</h2>
+  <p>{% if google %}When you sign in with Google, the console receives your name and email address from Google. It asks for nothing else: no contacts, no files, no calendar.{% else %}This server uses a demo sign-in. It keeps the name you type.{% endif %}</p>
+  <p>Your name and email are kept in a signed cookie in your browser for up to eight hours, so that you stay signed in. When you start an application, approve or reject a case, or recreate a document, your email is written to that case's audit trail, because an audit trail has to say who did what.</p>
+
+  <h2>What is not done</h2>
+  <p>There are no advertising or analytics trackers, and nothing is loaded from other sites. Your details are not sold or shared. Nothing you do here creates a real loan, a real credit enquiry or a real bank record.</p>
+
+  <h2>Removing your data</h2>
+  <p>Signing out removes the cookie. Audit records cannot be edited one by one, by design; the operator of this server can clear the simulation's database, which removes them all.{% if contact %} To ask for that, write to <a href="mailto:{{ contact }}">{{ contact }}</a>.{% endif %}</p>
+
+  <p><a class="btn" href="/">Go to the desk</a></p>
+</section>
+{% endblock %}

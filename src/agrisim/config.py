@@ -81,6 +81,8 @@ class Settings:
     allowed_domains: tuple[str, ...] = ()
     # Who may approve or reject. Empty means every signed-in user.
     underwriters: tuple[str, ...] = ()
+    # Shown on the privacy page as the address to write to.
+    contact_email: str | None = None
 
     @property
     def files_dir(self) -> Path:
@@ -124,6 +126,7 @@ class Settings:
             public_url=_env("AGRISIM_PUBLIC_URL", "RENDER_EXTERNAL_URL"),
             allowed_domains=_list(env.get("AGRISIM_ALLOWED_DOMAINS")),
             underwriters=_list(env.get("AGRISIM_UNDERWRITERS")),
+            contact_email=_env("AGRISIM_CONTACT_EMAIL"),
         )
         clean = {k: v for k, v in overrides.items() if v is not None}
         settings = replace(settings, **clean) if clean else settings
