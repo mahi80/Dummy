@@ -1,8 +1,8 @@
 # Architecture
 
-agriSimulation is a simulated crop-lending platform for an Indian bank. This page
-describes how it is put together and why. For how to run it, see the
-[README](../README.md).
+agriSimulation is a simulated agri and SME lending platform for an Indian bank. This
+page describes how it is put together and why. For how to run it, see
+[RUNNING.md](RUNNING.md); for why each tool was chosen, [WHY.md](WHY.md).
 
 ## The idea in one paragraph
 
