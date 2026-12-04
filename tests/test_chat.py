@@ -10,6 +10,7 @@ from starlette.testclient import TestClient
 
 from agrisim.documents.pdf import policy_pdf
 from agrisim.documents.policy_texts import POLICY_LIBRARY
+from agrisim.intake.flow import DONE
 from agrisim.web import create_web_app
 from agrisim.web import view as web_view
 
@@ -26,24 +27,67 @@ def app(settings):
     return create_web_app(settings)
 
 
+def sign_in(client, name: str, role: str) -> None:
+    """Sign in on one side of the app, in place of whoever was signed in."""
+    if "agrisim_session" in client.cookies:
+        client.post("/logout")
+    client.cookies.clear()
+    client.headers.pop("X-CSRF-Token", None)
+    token = csrf_of(client.get(f"/login?role={role}").text)
+    response = client.post("/auth/demo", data={"name": name, "role": role, "csrf_token": token})
+    assert response.status_code == 303
+    home = client.get("/apply" if role == "applicant" else "/").text
+    client.csrf = re.search(r'X-CSRF-Token": "([^"]+)"', home).group(1)
+    client.headers["X-CSRF-Token"] = client.csrf
+
+
+def as_applicant(client, name: str = "Applicant One") -> None:
+    sign_in(client, name, "applicant")
+
+
+def as_underwriter(client) -> None:
+    sign_in(client, "Asha Rao", "underwriter")
+
+
 @pytest.fixture
 def client(app):
     with TestClient(app, follow_redirects=False) as test_client:
-        token = csrf_of(test_client.get("/login").text)
-        test_client.post("/auth/demo", data={"name": "Asha Rao", "csrf_token": token})
-        test_client.csrf = csrf_of(test_client.get("/").text)
-        test_client.headers["X-CSRF-Token"] = test_client.csrf
+        as_applicant(test_client)
         yield test_client
 
 
-def apply(client, customer_id: str, crop: str, acres: str, amount: str) -> str:
-    response = client.post(
-        "/apply",
-        data={"customer_id": customer_id, "crop": crop, "acres": acres,
-              "requested_amount": amount, "consent": "1"},
-    )  # fmt: skip
-    assert response.status_code == 303, response.text[-600:]
+def say(client, url: str, text: str) -> str:
+    response = client.post(url + "/say", data={"text": text})
+    assert response.status_code == 200, response.text[-600:]
+    return response.text
+
+
+def start_chat(client) -> str:
+    response = client.post("/apply/new")
+    assert response.status_code == 303
     return response.headers["location"]
+
+
+def answer_for(app, client, customer_id: str) -> tuple[str, str, str]:
+    """The name, PAN and district of a scripted customer, as they would type them."""
+    world = app.state.platform.world
+    customer = world.customers[customer_id]
+    return customer.name, customer.pan, customer.district
+
+
+def apply(
+    app, client, customer_id: str, crop: str, acres: str, amount: str, *, agree: bool = True
+) -> str:
+    """Apply by chat as one of the scripted customers, with no uploads."""
+    name, pan, district = answer_for(app, client, customer_id)
+    url = start_chat(client)
+    for text in ("crop_farming", f"seeds and fertiliser for {crop}", amount, "crop-loan", name,
+                 "9876543210", pan, district, crop, acres, DONE):  # fmt: skip
+        html = say(client, url, text)
+        assert 'class="problem"' not in html, (text, html[-800:])
+    sent = client.post(url + "/submit", data={"agree": "1"} if agree else {})
+    assert sent.status_code == 200
+    return url
 
 
 def settle(client, url: str, timeout: float = 20.0) -> str:
@@ -66,24 +110,24 @@ def faults(app, client, plan: dict) -> None:
     client.portal.call(app.state.platform.sim.set_faults, plan)
 
 
-def test_the_applicant_must_agree_before_any_record_is_read(client):
-    response = client.post(
-        "/apply",
-        data={
-            "customer_id": "CUST-0001",
-            "crop": "wheat",
-            "acres": "4",
-            "requested_amount": "100000",
-        },
-    )
-    assert response.status_code == 422 and "only read your records if you agree" in response.text
+def test_the_applicant_must_agree_before_any_record_is_read(app, client):
+    url = apply(app, client, "CUST-0001", "wheat", "4", "100000", agree=False)
+    html = client.get(url + "/live").text
+    assert "Tick the box to go on" not in html  # the page asks; nothing was sent
+    assert status_of(app, client, url) == "intake"
+    refused = client.post(url + "/submit", data={})
+    assert "Tick the box to go on" in refused.text and status_of(app, client, url) == "intake"
+    case_id = url.rsplit("/", 1)[-1]
+    trail = client.portal.call(app.state.platform.store.audit_trail, case_id)
+    assert not [r for r in trail if r["kind"].startswith(("tool.", "consent."))]
 
 
 def test_a_clean_application_gets_an_offer_and_the_applicant_accepts_it(app, client):
-    url = apply(client, "CUST-0001", "wheat", "4", "100000")
+    url = apply(app, client, "CUST-0001", "wheat", "4", "100000")
     html = settle(client, url)
     assert status_of(app, client, url) == "offer_made"
-    for expected in ("I would like a crop loan of ₹1,00,000", "Your records are in order",
+    for expected in ("seeds and fertiliser for wheat", "Kisan Credit Card crop loan",
+                     "Your application CASE-", "Please wait here", "Your records are in order",
                      "Here is your offer: ₹1,00,000 at 8.5% a year", "Read the Key Fact Statement",
                      "Accept the offer", "Nothing is booked until you accept"):  # fmt: skip
         assert expected in html, expected
@@ -99,7 +143,7 @@ def test_a_clean_application_gets_an_offer_and_the_applicant_accepts_it(app, cli
 
 
 def test_an_offer_can_be_turned_down_and_nothing_is_booked(app, client):
-    url = apply(client, "CUST-0001", "wheat", "4", "100000")
+    url = apply(app, client, "CUST-0001", "wheat", "4", "100000")
     settle(client, url)
     client.post(url + "/offer", data={"answer": "decline"})
     html = settle(client, url)
@@ -111,7 +155,7 @@ def test_an_offer_can_be_turned_down_and_nothing_is_booked(app, client):
 
 
 def test_a_missing_land_record_is_asked_for_and_the_upload_reaches_the_underwriter(app, client):
-    url = apply(client, "CUST-0007", "gram", "3", "55000")  # her land record source is down
+    url = apply(app, client, "CUST-0007", "gram", "3", "55000")  # her land record source is down
     html = settle(client, url)
     assert status_of(app, client, url) == "needs_documents"
     for expected in ("I could not reach the land and crop records. I am trying again.",
@@ -129,6 +173,7 @@ def test_a_missing_land_record_is_asked_for_and_the_upload_reaches_the_underwrit
     assert "Your application is with a loan officer now" in html
 
     # the underwriter's side of the same case
+    as_underwriter(client)
     case_url = url.replace("/apply/", "/cases/")
     page = client.get(case_url).text
     for expected in ("Land record extract (sent by the applicant)", "Not verified",
@@ -143,6 +188,7 @@ def test_a_missing_land_record_is_asked_for_and_the_upload_reaches_the_underwrit
         case_url + "/review",
         data={"action": "approve", "amount": "40000", "note": "7/12 extract checked"},
     )
+    as_applicant(client)
     html = settle(client, url)
     assert "A loan officer has approved your application." in html
     assert "Here is your offer: ₹40,000" in html and status_of(app, client, url) == "offer_made"
@@ -151,7 +197,7 @@ def test_a_missing_land_record_is_asked_for_and_the_upload_reaches_the_underwrit
 
 
 def test_a_file_that_is_not_a_document_is_refused_and_the_request_stays_open(app, client):
-    url = apply(client, "CUST-0007", "gram", "3", "55000")
+    url = apply(app, client, "CUST-0007", "gram", "3", "55000")
     settle(client, url)
     not_a_pdf = client.post(
         url + "/documents", files={"file_land_record": ("land.pdf", b"MZ\x90\x00 not a pdf")}
@@ -174,7 +220,7 @@ def test_a_file_that_is_not_a_document_is_refused_and_the_request_stays_open(app
 
 
 def test_an_applicant_with_no_document_still_gets_to_a_loan_officer(app, client):
-    url = apply(client, "CUST-0004", "wheat", "5", "120000")  # land is in another name
+    url = apply(app, client, "CUST-0004", "wheat", "5", "120000")  # land is in another name
     html = settle(client, url)
     assert "Proof of your right to farm the land" in html
     assert "Read my records again" not in html, "nothing was unreachable, so nothing to re-read"
@@ -182,13 +228,14 @@ def test_an_applicant_with_no_document_still_gets_to_a_loan_officer(app, client)
     html = settle(client, url)
     assert "I do not have those documents." in html
     assert status_of(app, client, url) == "needs_review"
+    as_underwriter(client)
     page = client.get(url.replace("/apply/", "/cases/")).text
     assert "Not sent" in page and "not sent." in page
 
 
 def test_reading_the_records_again_after_an_outage_lets_the_case_go_through(app, client):
     faults(app, client, {"agri.land.get.v1": {"fail_next": 3}})  # down for the first pull only
-    url = apply(client, "CUST-0001", "wheat", "4", "100000")
+    url = apply(app, client, "CUST-0001", "wheat", "4", "100000")
     html = settle(client, url)
     assert status_of(app, client, url) == "needs_documents" and "Land record extract" in html
 
@@ -200,7 +247,7 @@ def test_reading_the_records_again_after_an_outage_lets_the_case_go_through(app,
 
 
 def test_a_declined_applicant_is_not_told_of_a_watchlist_match(app, client):
-    url = apply(client, "CUST-0005", "wheat", "3", "70000")
+    url = apply(app, client, "CUST-0005", "wheat", "3", "70000")
     html = settle(client, url)
     assert status_of(app, client, url) == "declined"
     assert "We could not complete the checks this application needs" in html
@@ -209,7 +256,7 @@ def test_a_declined_applicant_is_not_told_of_a_watchlist_match(app, client):
 
 
 def test_questions_are_answered_from_the_policy_with_the_clause_named(app, client):
-    url = apply(client, "CUST-0001", "wheat", "4", "100000")
+    url = apply(app, client, "CUST-0001", "wheat", "4", "100000")
     settle(client, url)
     html = client.post(url + "/ask", data={"question": "When does a loan need security?"}).text
     assert "When does a loan need security?" in html
@@ -225,8 +272,9 @@ def test_questions_are_answered_from_the_policy_with_the_clause_named(app, clien
 
 
 def test_cases_with_the_applicant_show_as_such_on_the_desk(app, client):
-    url = apply(client, "CUST-0007", "gram", "3", "55000")
+    url = apply(app, client, "CUST-0007", "gram", "3", "55000")
     settle(client, url)
+    as_underwriter(client)
     board = client.get("/partials/board").text
     assert "With the applicant: documents asked" in board
     assert "1 is waiting for the applicant." in board
@@ -238,6 +286,8 @@ def test_cases_with_the_applicant_show_as_such_on_the_desk(app, client):
 
 
 def test_the_desk_still_opens_when_the_service_bus_is_down(app, client, monkeypatch):
+    as_underwriter(client)
+
     async def down(*args, **kwargs):
         raise ConnectionError("bus is down")
 
@@ -249,14 +299,15 @@ def test_the_desk_still_opens_when_the_service_bus_is_down(app, client, monkeypa
     assert "Send all nine" not in desk.text
     assert client.post("/cases", data={"persona": "green"}).status_code == 503
     assert client.post("/cases/batch").status_code == 503
-    assert "cannot start an application" in client.get("/apply").text
     assert client.get("/queue").status_code == 200
 
 
 def test_an_unexpected_error_shows_a_plain_page_with_a_reference(settings):
     with TestClient(create_web_app(settings), raise_server_exceptions=False) as client:
         token = csrf_of(client.get("/login").text)
-        client.post("/auth/demo", data={"name": "Asha Rao", "csrf_token": token})
+        client.post(
+            "/auth/demo", data={"name": "Asha Rao", "role": "underwriter", "csrf_token": token}
+        )
 
         async def broken(*args, **kwargs):
             raise RuntimeError("secret detail that must not reach the page")
@@ -272,6 +323,7 @@ def test_an_unexpected_error_shows_a_plain_page_with_a_reference(settings):
 
 
 def test_a_file_missing_from_disk_is_flagged_and_can_be_created_again(app, client):
+    as_underwriter(client)
     url = client.post("/cases", data={"persona": "green"}).headers["location"]
     for _ in range(200):
         page = client.get(url + "/live").text
@@ -293,12 +345,13 @@ def test_a_file_missing_from_disk_is_flagged_and_can_be_created_again(app, clien
 
 
 def test_a_lost_upload_says_only_the_applicant_can_send_it_again(app, client):
-    url = apply(client, "CUST-0007", "gram", "3", "55000")
+    url = apply(app, client, "CUST-0007", "gram", "3", "55000")
     settle(client, url)
     client.post(url + "/documents", files={"file_land_record": ("7-12.pdf", A_PDF)})
     settle(client, url)
     case_id = url.rsplit("/", 1)[-1]
     app.state.platform.files.path(f"cases/{case_id}/uploads/land_record.pdf").unlink()
+    as_underwriter(client)
     gone = client.get(f"/documents/{case_id}-upload-land-record")
     assert gone.status_code == 410 and "they need to send it again" in gone.text
     page = client.get(f"/cases/{case_id}").text

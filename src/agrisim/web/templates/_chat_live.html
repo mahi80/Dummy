@@ -4,10 +4,10 @@
      {% if step == "working" %}hx-get="/apply/{{ id }}/live" hx-trigger="every 1s" hx-swap="outerHTML"
      {% elif step == "officer" %}hx-get="/apply/{{ id }}/live" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
   <header class="chat-head">
-    <h1>{{ case.customer_name or case.customer_id }}</h1>
-    <p class="meta"><span class="ident">{{ id }}</span>, by chat. <a href="/cases/{{ id }}">See what the bank sees</a></p>
+    <h1>{% if step == "intake" %}New application{% else %}{{ product_name }}{% endif %}</h1>
+    <p class="meta"><span class="ident">{{ id }}</span>{% if case.customer_name %}, {{ case.customer_name }}{% endif %}{% if chat_model %}. <span class="pill">assistant: language model, checked</span>{% endif %}{% if read_only %}. <a href="/cases/{{ id }}">Back to the case</a>{% endif %}</p>
   </header>
-  {{ journey(stations) }}
+  {% if stations %}{{ journey(stations) }}{% endif %}
 
   <ol class="thread" aria-label="Conversation" aria-live="polite">
     {% for message in thread %}
@@ -21,16 +21,20 @@
     {% endif %}
   </ol>
 
-  {% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
+  {% if problem and step != "intake" %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
 
-  {% if step == "documents" %}
+  {% if read_only %}
+  <p class="hint">You are reading this conversation as an underwriter. Only the applicant can answer here.</p>
+  {% elif step == "intake" and question %}
+  {% include "_intake.html" %}
+  {% elif step == "documents" %}
   <form class="tile sun composer stack" hx-post="/apply/{{ id }}/documents" hx-target="#chat-live" hx-swap="outerHTML" hx-encoding="multipart/form-data">
     <h2>Send your documents</h2>
     {% for wanted in requests %}
     <div class="field">
       <label for="file_{{ wanted.key }}">{{ wanted.label }}</label>
       <input id="file_{{ wanted.key }}" name="file_{{ wanted.key }}" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg">
-      <p class="hint">{{ wanted.hint }} Asked because: {{ wanted.because | lower }}.</p>
+      <p class="hint">{{ wanted.hint }} Asked because: {{ wanted.because | lower }}.{% if wanted.key in kinds %} No real one? <a href="/apply/{{ id }}/dummy/{{ wanted.key }}.pdf" target="_blank" rel="noopener" download>Get a dummy copy</a>.{% endif %}</p>
     </div>
     {% endfor %}
     <p class="hint">PDF, PNG or JPEG, up to 5 MB each. A loan officer checks whatever you send. Sending nothing does not end your application.</p>
@@ -48,7 +52,14 @@
       <dt>Interest</dt><dd>{{ offer.annual_rate_pct }}% a year</dd>
       <dt>Processing fee</dt><dd>{{ offer.processing_fee | inr }}</dd>
       <dt>Yearly cost, all in</dt><dd>{{ offer.apr_pct }}%</dd>
+      {% if offer.installment %}
+      <dt>Repayment</dt><dd>{{ offer.installments }} {{ offer.repayment }} of {{ offer.installment | inr }}</dd>
+      <dt>First payment</dt><dd>{{ offer.first_due | day }}</dd>
+      <dt>Last payment</dt><dd>{{ offer.due_date | day }}</dd>
+      <dt>Total interest</dt><dd>{{ offer.total_interest | inr }}</dd>
+      {% else %}
       <dt>Repay by</dt><dd>{{ offer.due_date | day }}, in one payment</dd>
+      {% endif %}
       {% if offer.security_required %}<dt>Security</dt><dd>Needed, because the amount is above the collateral-free limit</dd>{% endif %}
     </dl>
     <p><a href="/documents/{{ id }}-kfs" target="_blank" rel="noopener">Read the Key Fact Statement</a></p>

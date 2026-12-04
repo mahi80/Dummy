@@ -24,6 +24,24 @@ def build(esb: EsbClient) -> FastMCP:
         """Fetch a customer's profile, KYC status, farmer ID and savings account number."""
         return await bus(esb.get(f"/cbs/v1/customers/{customer_id}", case_id=case_id))
 
+    @mcp.tool(annotations=WRITE)
+    async def open_customer(
+        name: Annotated[str, Field(description="Applicant's full name as typed.")],
+        pan: Annotated[str, Field(description="Applicant's PAN.")],
+        case_id: CaseId,
+        mobile: Annotated[str | None, Field(description="Mobile number.")] = None,
+        district: Annotated[str | None, Field(description="District of residence.")] = None,
+        sector: Annotated[str, Field(description="What the applicant does for a living.")] = (
+            "crop_farming"
+        ),
+        crop: Annotated[str | None, Field(description="Crop, for farm loans.")] = None,
+        acres: Annotated[float | None, Field(description="Acres farmed, for farm loans.")] = None,
+    ) -> dict:
+        """Find the applicant in the customer file by PAN, or open a customer. Safe to repeat."""
+        body = {"name": name, "pan": pan, "mobile": mobile, "district": district,
+                "sector": sector, "crop": crop, "acres": acres}  # fmt: skip
+        return await bus(esb.post("/cbs/v1/customers", case_id=case_id, json=body))
+
     @mcp.tool(annotations=READ)
     async def get_account_summary(
         customer_id: CustomerId,

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false, "attributesToSettle": ["class", "width", "height"]}'>
-  <title>{% block title %}Crop Loan Desk{% endblock %}</title>
+  <title>{% block title %}Agri & SME Lending{% endblock %}</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/static/fonts/anek-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/app.css">
@@ -15,20 +15,27 @@
 <a class="skip" href="#main">Skip to the page</a>
 <header class="top">
   <div class="top-in">
-    <a class="brand" href="/">Crop Loan Desk</a>
+    <a class="brand" href="{{ '/apply' if role == 'applicant' else '/' }}">Agri &amp; SME Lending</a>
     <span class="pill ink" title="Every customer, loan and policy here is synthetic">Simulation</span>
     {% if user %}
+    {% if role == "applicant" %}
+    <span class="pill sky side">Applicant</span>
+    <nav class="nav" aria-label="Sections">
+      <a href="/apply"{% if path == "/apply" %} aria-current="page"{% endif %}>My applications</a>
+    </nav>
+    {% else %}
+    <span class="pill sun side">Underwriter</span>
     <nav class="nav" aria-label="Sections">
       <a href="/"{% if path == "/" %} aria-current="page"{% endif %}>Desk</a>
       <a href="/queue"{% if path == "/queue" %} aria-current="page"{% endif %}>Needs you{% if waiting_count %} <span class="pill sun count">{{ waiting_count }}</span>{% endif %}</a>
-      <a href="/apply"{% if path.startswith("/apply") %} aria-current="page"{% endif %}>Apply by chat</a>
-      <a href="/rules"{% if path == "/rules" %} aria-current="page"{% endif %}>Rules</a>
+      <a href="/rules"{% if path == "/rules" %} aria-current="page"{% endif %}>Products and rules</a>
       <a href="/policy"{% if path == "/policy" %} aria-current="page"{% endif %}>Policy</a>
       <a href="/systems"{% if path == "/systems" %} aria-current="page"{% endif %}>Systems</a>
     </nav>
+    {% endif %}
     <form class="who" method="post" action="/logout">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
-      <span class="who-name">{{ user.name }}{% if user.provider == "demo" %} <span class="pill">demo sign-in</span>{% elif not is_underwriter %} <span class="pill">viewer</span>{% endif %}</span>
+      <span class="who-name">{{ user.name }}{% if user.provider == "demo" %} <span class="pill">demo sign-in</span>{% elif role != "applicant" and not is_underwriter %} <span class="pill">viewer</span>{% endif %}</span>
       <button class="btn plain small" type="submit">Sign out</button>
     </form>
     {% endif %}

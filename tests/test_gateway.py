@@ -31,9 +31,9 @@ async def consent(platform, *data_types: str, days: int = 30, case_id: str = CAS
 
 async def test_the_gateway_knows_every_tool_and_what_each_may_do(platform):
     tools = {(tool.server, tool.name): tool for tool in platform.gateway.tools}
-    assert len(tools) == 12
+    assert len(tools) == 13
     writers = {name for (_, name), tool in tools.items() if not tool.read_only}
-    assert writers == {"book_loan", "disburse_loan"}
+    assert writers == {"book_loan", "disburse_loan", "open_customer"}
     needs_consent = {name: tool.consent for (_, name), tool in tools.items() if tool.consent}
     assert needs_consent == {
         "get_ckyc_record": "ckyc",

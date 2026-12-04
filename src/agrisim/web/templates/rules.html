@@ -1,8 +1,25 @@
 {% extends "base.html" %}
-{% block title %}Rules | Crop Loan Desk{% endblock %}
+{% block title %}Rules | Agri &amp; SME Lending{% endblock %}
 {% block content %}
-<h1>Rules</h1>
-<p class="lead">The decision step reads the active rule set fresh for every case. Change the stored document and the next case is decided under the new version; no code is redeployed.</p>
+<h1>Products and rules</h1>
+<p class="lead">Each product is one rule set in the store: what it lends for, who it serves, how its limit and repayments are worked out, and the rules that decide it. The decision step reads the active version fresh for every case. Change the stored document and the next case is decided under it; no code is redeployed.</p>
+
+<section class="catalogue">
+  <h2>The catalogue</h2>
+  <ul class="recs">
+    {% for item in catalogue %}{% set o = item.offering or {} %}
+    <li class="rec{% if item.product == product %} best{% endif %}">
+      <form method="get" action="/rules">
+        <input type="hidden" name="product" value="{{ item.product }}">
+        <h3>{{ o.name or item.product }}</h3>
+        <p>{{ o.tagline }}{% if o.tagline %}.{% endif %}</p>
+        <p class="hint">{{ o.amount_min | inr }} to {{ o.amount_max | inr }}. Data read: {{ (o.data_needs or []) | join(", ") }}. Documents asked up front: {{ (o.upfront_documents or []) | map("replace", "_", " ") | join(", ") }}. Limit: {{ (item.limit or {}).method | replace("_", " ") }}. Repayment: {% for opt in (item.repayment or {}).options or [] %}{{ opt.plan | replace("_", " ") }}{% if opt.every_months %} every {{ opt.every_months }} month{{ "s" if opt.every_months > 1 }}{% endif %} when income is {{ opt.when }}{{ "; " if not loop.last }}{% endfor %}.</p>
+        <button class="btn{% if item.product != product %} plain{% endif %} small" type="submit">{{ "Showing its rules" if item.product == product else "Show its rules" }}</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
 
 <section class="tile">
   <h2>{{ rule_set.title }}</h2>

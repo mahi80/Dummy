@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import re
 
 from pypdf import PdfReader
@@ -60,13 +62,18 @@ async def ensure_policy_library(store: Store, files: FileStore, embedder: Embedd
 
     Returns how many documents were indexed on this call.
     """
-    known = {doc["doc_id"] for doc in await store.list_documents(kind="policy")}
+    known = {doc["doc_id"]: doc for doc in await store.list_documents(kind="policy")}
     indexed = 0
     for doc in POLICY_LIBRARY:
-        if doc["doc_id"] in known and files.exists(doc["file"]):
+        # The file name carries a fingerprint of the clauses, so an edited policy is
+        # written and indexed again, and an unchanged one is left alone.
+        fingerprint = hashlib.sha256(json.dumps(doc["clauses"]).encode()).hexdigest()[:10]
+        path = doc["file"].removesuffix(".pdf") + f"-{fingerprint}.pdf"
+        stored = known.get(doc["doc_id"])
+        if stored and stored["path"] == path and files.exists(path):
             continue
         data = policy_pdf(doc)
-        saved = files.save(doc["file"], data)
+        saved = files.save(path, data)
         await store.add_document(
             {
                 "doc_id": doc["doc_id"],

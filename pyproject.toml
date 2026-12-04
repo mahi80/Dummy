@@ -28,6 +28,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Providers for AGRISIM_LLM: the chat assistant and the memo narrative.
+llm = [
+    "langchain-anthropic>=1.0",
+    "langchain-openai>=1.0",
+]
 dev = [
     "pytest>=9",
     "anyio>=4",

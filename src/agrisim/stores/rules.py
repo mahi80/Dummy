@@ -18,6 +18,7 @@ class RuleStore(Protocol):
 
     async def active(self, product: str) -> dict: ...
     async def versions(self, product: str) -> list[dict]: ...
+    async def products(self) -> list[dict]: ...
     async def ping(self) -> str: ...
 
 
@@ -40,6 +41,14 @@ class FileRuleStore:
             if rule_set["status"] == "active":
                 return rule_set
         raise NoActiveRuleSet(product)
+
+    async def products(self) -> list[dict]:
+        """The active rule set of every product: the product catalogue."""
+        found: dict[str, dict] = {}
+        for rule_set in sorted(self._sets, key=lambda rs: rs["version"], reverse=True):
+            if rule_set["status"] == "active":
+                found.setdefault(rule_set["product"], rule_set)
+        return sorted(found.values(), key=lambda rs: rs["product"])
 
     async def ping(self) -> str:
         return "Bundled rule files, read-only (no MongoDB URL set)"
@@ -83,6 +92,17 @@ class MongoRuleStore:
         if rule_set is None:
             raise NoActiveRuleSet(product)
         return rule_set
+
+    async def products(self) -> list[dict]:
+        """The active rule set of every product: the product catalogue."""
+
+        def run() -> list[dict]:
+            found: dict[str, dict] = {}
+            for rule_set in self._sets.find({"status": "active"}).sort("version", -1):
+                found.setdefault(rule_set["product"], rule_set)
+            return sorted(found.values(), key=lambda rs: rs["product"])
+
+        return await asyncio.to_thread(run)
 
     async def ping(self) -> str:
         def run() -> str:

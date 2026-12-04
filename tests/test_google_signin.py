@@ -124,9 +124,9 @@ def google_settings(settings, google):
     )
 
 
-def google_round_trip(client: TestClient):
+def google_round_trip(client: TestClient, role: str = "underwriter"):
     """Leave for the provider, come back with a code, and return the callback response."""
-    leaving = client.get("/auth/google")
+    leaving = client.get(f"/auth/google?role={role}")
     assert leaving.status_code == 302
     at_provider = httpx.get(leaving.headers["location"], follow_redirects=False)
     back = urlsplit(at_provider.headers["location"])
@@ -137,7 +137,9 @@ def google_round_trip(client: TestClient):
 def test_the_sign_in_page_offers_google_and_no_demo_sign_in(google_settings):
     with TestClient(create_web_app(google_settings), follow_redirects=False) as client:
         page = client.get("/login").text
-        assert "Continue with Google" in page and "Use any Google account" in page
+        assert "Continue with Google" in page and "Any Google account" in page
+        assert 'href="/auth/google?role=applicant"' in page
+        assert 'href="/auth/google?role=underwriter"' in page
         assert "Demo sign-in" not in page
         token = re.search(r'X-CSRF-Token": "([^"]+)"', page).group(1)
         refused = client.post("/auth/demo", data={"name": "Mallory", "csrf_token": token})
@@ -213,3 +215,19 @@ def test_google_mode_without_a_client_says_so_and_offers_no_way_in(settings):
         page = client.get("/login").text
         assert "Google sign-in is not set up yet" in page and "GOOGLE_CLIENT_ID" in page
         assert client.get("/auth/google").status_code == 503
+
+
+def test_a_google_applicant_lands_on_their_applications_and_cannot_open_the_desk(google_settings):
+    with TestClient(create_web_app(google_settings), follow_redirects=False) as client:
+        arrived = google_round_trip(client, role="applicant")
+        assert (arrived.status_code, arrived.headers["location"]) == (303, "/apply")
+        assert "My applications" in client.get("/apply").text
+        for page in ("/", "/queue", "/rules", "/systems"):
+            assert client.get(page).headers["location"] == "/apply", page
+
+
+def test_an_underwriter_list_keeps_other_google_accounts_off_the_desk(google_settings):
+    listed = replace(google_settings, underwriters=("someone.else@example.com",))
+    with TestClient(create_web_app(listed), follow_redirects=False) as client:
+        refused = google_round_trip(client, role="underwriter")
+        assert refused.status_code == 403 and "underwriter list" in refused.text

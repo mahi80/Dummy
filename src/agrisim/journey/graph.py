@@ -1,6 +1,7 @@
-"""The crop-loan journey as a LangGraph graph.
+"""The loan journey as a LangGraph graph, one graph for every product.
 
-    intake -> kyc -> [bank | bureau | land and crop] -> decide
+    intake -> onboard -> kyc -> [bank | bureau | land and crop | documents]
+           -> tailor -> decide
     decide -> offer -> acceptance -> book and disburse      (green: straight through)
     decide -> documents -> memo -> underwriter -> offer ...  (amber: people are involved)
     decide -> decline                                        (a rule stops the loan)
@@ -32,14 +33,16 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import RetryPolicy, interrupt
 
 from agrisim.config import Settings
+from agrisim.documents import kinds
 from agrisim.documents.embeddings import Embedder
-from agrisim.documents.ingest import search_policy
+from agrisim.documents.ingest import pdf_pages, search_policy
 from agrisim.errors import is_outage
 from agrisim.journey import paperwork
 from agrisim.journey.gateway import ToolError, ToolGateway
 from agrisim.journey.memo import MemoDrafter
 from agrisim.journey.paperwork import STRAIGHT_THROUGH
 from agrisim.journey.state import CaseState
+from agrisim.journey.tailor import tailor as tailor_plan
 from agrisim.money import inr
 from agrisim.rules import decide, derive_features
 from agrisim.rules.engine import make_offer
@@ -57,8 +60,8 @@ from agrisim.stores.rules import RuleStore
 
 log = logging.getLogger("agrisim.journey")
 
-PRODUCT = "crop-loan"
-REQUIRED_CONSENTS = ("bank_data", "ckyc", "bureau", "land_records", "crop_registry")
+DEFAULT_PRODUCT = "crop-loan"
+DEFAULT_CONSENTS = ("bank_data", "ckyc", "bureau", "land_records", "crop_registry")
 MAX_ASK_ROUNDS = 3  # how often one applicant is asked before the case just goes to a person
 
 
@@ -82,6 +85,12 @@ def build_graph(deps: Deps, checkpointer: Any):
         backoff_factor=2.0,
         retry_on=is_outage,
     )
+
+    def product_of(state: CaseState) -> str:
+        return state["application"].get("product") or DEFAULT_PRODUCT
+
+    async def rules_for(state: CaseState) -> dict:
+        return await deps.rules.active(product_of(state))
 
     async def note(case_id: str, summary: str, kind: str = "journey.step", **detail: Any) -> None:
         await store.audit(case_id, kind, summary, actor="journey", detail=detail)
@@ -138,8 +147,10 @@ def build_graph(deps: Deps, checkpointer: Any):
 
     async def intake(state: CaseState) -> dict:
         case_id, app = state["case_id"], state["application"]
+        offering = (await rules_for(state)).get("offering") or {}
+        required = tuple(offering.get("consents") or DEFAULT_CONSENTS)
         given = app.get("consents") or {}
-        missing = [kind for kind in REQUIRED_CONSENTS if not given.get(kind)]
+        missing = [kind for kind in required if not given.get(kind)]
         if missing:
             notice = "The application cannot go ahead without consent for: " + ", ".join(missing)
             await note(case_id, notice)
@@ -147,9 +158,9 @@ def build_graph(deps: Deps, checkpointer: Any):
         consent = {
             "consent_id": f"CNS-{case_id.removeprefix('CASE-')}",
             "case_id": case_id,
-            "customer_id": app["customer_id"],
-            "purpose": "crop loan application",
-            "data_types": list(REQUIRED_CONSENTS),
+            "customer_id": app.get("customer_id") or f"PAN:{app['applicant']['pan']}",
+            "purpose": f"{offering.get('name', product_of(state))} application",
+            "data_types": list(required),
             "granted_at": today.isoformat(),
             "expires_on": (today + timedelta(days=30)).isoformat(),
             "revoked": False,
@@ -158,11 +169,30 @@ def build_graph(deps: Deps, checkpointer: Any):
         await store.audit(
             case_id,
             "consent.granted",
-            "Applicant consented to KYC, bureau, land and crop data pulls for this application",
-            actor=f"customer:{app['customer_id']}",
+            "Applicant consented to these data pulls for this application: "
+            + ", ".join(kind.replace("_", " ") for kind in required),
+            actor=f"customer:{app.get('customer_id') or app['applicant']['pan']}",
             detail=consent,
         )
         return {"consent": consent, "status": RUNNING}
+
+    async def onboard(state: CaseState) -> dict:
+        """A live applicant typed their details: find them by PAN, or open a customer."""
+        case_id, app = state["case_id"], state["application"]
+        if app.get("customer_id"):
+            return {}
+        who = app["applicant"]
+        args = {key: who.get(key) for key in ("name", "pan", "mobile", "district", "sector")}
+        args |= {"crop": app.get("crop"), "acres": app.get("acres")}
+        customer = await gateway.call("core-banking", "open_customer", args, case_id=case_id)
+        how = "opened as a new customer" if customer["opened"] else "found in the customer file"
+        await store.update_case(
+            case_id, customer_id=customer["customer_id"], customer_name=customer["name"]
+        )
+        await note(case_id, f"{customer['name']} {how} by PAN: {customer['customer_id']}",
+                   "customer.onboarded", customer_id=customer["customer_id"],
+                   opened=customer["opened"])  # fmt: skip
+        return {"application": {**app, "customer_id": customer["customer_id"]}}
 
     async def kyc(state: CaseState) -> dict:
         case_id, app = state["case_id"], state["application"]
@@ -245,25 +275,36 @@ def build_graph(deps: Deps, checkpointer: Any):
 
     async def gather_agri(state: CaseState) -> dict:
         case_id, app = state["case_id"], state["application"]
+        offering = (await rules_for(state)).get("offering") or {}
+        if "agri" not in offering.get("data_needs", ["agri"]):
+            return {}
         customer, consent_id = state["facts"]["customer"], state["consent"]["consent_id"]
         farmer_id, address = customer.get("farmer_id"), customer["address"]
         land = crops = None
         gaps: list[str | None] = []
         if farmer_id:
-            (land, gap_a), (sown, gap_b) = await asyncio.gather(
-                soft(case_id, "agri-data", "get_land_record", {"farmer_id": farmer_id},
-                     gap="land records", consent_id=consent_id),
-                soft(case_id, "agri-data", "get_crop_sown",
-                     {"farmer_id": farmer_id, "season": app["season"]},
-                     gap="crop registry", consent_id=consent_id),
-            )  # fmt: skip
-            crops = sown["records"] if sown else None
-            gaps += [gap_a, gap_b]
-        place = {"state": address["state"], "district": address["district"], "crop": app["crop"]}
-        per_acre, gap_c = await soft(
-            case_id, "agri-data", "get_scale_of_finance", place, gap="scale of finance"
-        )
-        gaps.append(gap_c)
+            reads = [soft(case_id, "agri-data", "get_land_record", {"farmer_id": farmer_id},
+                          gap="land records", consent_id=consent_id)]  # fmt: skip
+            if app.get("crop"):
+                # Only a crop loan needs the crop registry, and only it has consent for it.
+                reads.append(soft(case_id, "agri-data", "get_crop_sown",
+                                  {"farmer_id": farmer_id, "season": app.get("season", "rabi")},
+                                  gap="crop registry", consent_id=consent_id))  # fmt: skip
+            results = await asyncio.gather(*reads)
+            land, gap_a = results[0]
+            gaps.append(gap_a)
+            if len(results) > 1:
+                sown, gap_b = results[1]
+                crops = sown["records"] if sown else None
+                gaps.append(gap_b)
+        per_acre = None
+        if app.get("crop"):
+            place = {"state": address["state"], "district": address["district"],
+                     "crop": app["crop"]}  # fmt: skip
+            per_acre, gap_c = await soft(
+                case_id, "agri-data", "get_scale_of_finance", place, gap="scale of finance"
+            )
+            gaps.append(gap_c)
         if not farmer_id:
             seen = "the customer has no farmer ID, so no land or crop record was read"
         elif land is None:
@@ -283,9 +324,57 @@ def build_graph(deps: Deps, checkpointer: Any):
             "data_gaps": [gap for gap in gaps if gap],
         }
 
+    async def check_documents(state: CaseState) -> dict:
+        """Read each file the applicant uploaded and compare it with the application."""
+        case_id, app = state["case_id"], state["application"]
+        sent_later = {k: v for k, v in (state.get("supplied") or {}).items() if v}
+        uploads = {**(app.get("uploads") or {}), **sent_later}
+        if not uploads:
+            return {"facts": {"documents": {"checks": [], "by_kind": {}}}}
+        tolerance = (await rules_for(state))["params"].get("quote_tolerance_pct", 5)
+        checks, by_kind = [], {}
+        for kind, doc_id in uploads.items():
+            if kind not in kinds.KINDS:
+                continue
+            doc = await store.get_document(doc_id)
+            text = None
+            if doc and doc["path"].endswith(".pdf"):
+                try:
+                    text = "\n".join(pdf_pages(deps.files.read(doc["path"])))
+                except Exception:
+                    text = None
+            result = kinds.check(kind, text, app, tolerance) | {"doc_id": doc_id}
+            checks.append(result)
+            by_kind[kind] = result
+        failed = [c["label"] for c in checks if c["result"] == "failed"]
+        unread = [c["label"] for c in checks if c["result"] == "unreadable"]
+        summary = f"{len(checks)} document(s) checked"
+        if failed:
+            summary += "; not matching: " + ", ".join(failed)
+        if unread:
+            summary += "; to be checked by eye: " + ", ".join(unread)
+        await note(case_id, summary, "documents.checked", checks=checks)
+        return {"facts": {"documents": {"checks": checks, "by_kind": by_kind}}}
+
+    async def tailor(state: CaseState) -> dict:
+        case_id = state["case_id"]
+        rule_set = await rules_for(state)
+        tailoring = tailor_plan(
+            rule_set, state["application"], state["facts"], await deps.rules.products(), today
+        )
+        flow = tailoring["cash_flow"]
+        pattern = f"{flow['pattern']} income" if flow else "no account history"
+        await note(
+            case_id,
+            f"Product tailored: {tailoring['choices'][0]['choice']} ({pattern})",
+            "product.tailored",
+            tailoring=tailoring,
+        )
+        return {"tailoring": tailoring}
+
     async def decide_step(state: CaseState) -> dict:
         case_id = state["case_id"]
-        rule_set = await deps.rules.active(PRODUCT)
+        rule_set = await rules_for(state)
         features = derive_features(
             state["application"],
             state["facts"],
@@ -293,13 +382,17 @@ def build_graph(deps: Deps, checkpointer: Any):
             rule_set["params"],
             today,
         )
-        decision = decide(rule_set, features, today)
+        plan = (state.get("tailoring") or {}).get("plan")
+        decision = decide(rule_set, features, today, plan)
 
         refs: dict[str, dict] = {}
         for reason in decision["reasons"]:
             if reason["kind"] == "info":
                 continue
-            for hit in await search_policy(store, deps.embedder, reason["text"], 1):
+            hits = await search_policy(store, deps.embedder, reason["text"], 5)
+            # Show the clause the rule cites when the search finds it, else the best match.
+            cited = [hit for hit in hits if hit["heading"] == reason["policy_ref"]]
+            for hit in (cited or hits)[:1]:
                 refs.setdefault(
                     hit["heading"] or hit["content"][:40], hit | {"for": reason["code"]}
                 )
@@ -320,13 +413,14 @@ def build_graph(deps: Deps, checkpointer: Any):
         """Work out what the applicant could send to help, and ask for it."""
         case_id, app = state["case_id"], state["application"]
         if not app.get("interactive") or state.get("ask_rounds", 0) >= MAX_ASK_ROUNDS:
-            return {"requests": []}
-        rule_set = await deps.rules.active(PRODUCT)
+            return {"awaiting": False}
+        rule_set = await rules_for(state)
         requests = paperwork.document_requests(
             state["decision"], rule_set, state.get("supplied") or {}
         )
         if not requests:
-            return {"requests": []}
+            # Nothing new to ask. What was asked before stays on the record for the underwriter.
+            return {"awaiting": False}
         # The case record takes its waiting status only once the pause is saved: the
         # runner does that after the graph stops. Set here, a page could show "waiting
         # for you" a moment before there is anything to answer.
@@ -337,7 +431,7 @@ def build_graph(deps: Deps, checkpointer: Any):
             actor="journey",
             detail={"requests": requests},
         )
-        return {"requests": requests, "status": NEEDS_DOCUMENTS}
+        return {"requests": requests, "awaiting": True, "status": NEEDS_DOCUMENTS}
 
     async def await_documents(state: CaseState) -> dict:
         case_id, requests = state["case_id"], state["requests"]
@@ -371,7 +465,9 @@ def build_graph(deps: Deps, checkpointer: Any):
             "ask_rounds": state.get("ask_rounds", 0) + 1,
             "repull": bool(answer.get("retry")),
         }
-        if update["repull"]:
+        # New documents that the journey can read are checked, and the file decided again.
+        update["recheck"] = any(sent.get(key) for key in sent if key in kinds.KINDS)
+        if update["repull"] or update["recheck"]:
             update["data_gaps"] = None  # every source is read again, so start the list afresh
         return update
 
@@ -399,9 +495,12 @@ def build_graph(deps: Deps, checkpointer: Any):
 
         offer = decision["offer"]
         amount = float(answer.get("amount") or (offer or {}).get("amount") or 0)
-        rule_set = await deps.rules.active(PRODUCT)
+        rule_set = await rules_for(state)
         if not offer or amount != offer["amount"]:
-            offer = make_offer(amount, decision["score"], decision["features"], rule_set, today)
+            plan = (state.get("tailoring") or {}).get("plan")
+            offer = make_offer(
+                amount, decision["score"], decision["features"], rule_set, today, plan
+            )
         offer = offer | {
             "security_required": amount > rule_set["params"]["collateral_free_cap"],
         }
@@ -463,7 +562,7 @@ def build_graph(deps: Deps, checkpointer: Any):
             "book_loan",
             {
                 "customer_id": customer["customer_id"],
-                "product": PRODUCT,
+                "product": product_of(state),
                 "amount": offer["amount"],
                 "annual_rate_pct": offer["annual_rate_pct"],
                 "due_date": offer["due_date"],
@@ -544,12 +643,12 @@ def build_graph(deps: Deps, checkpointer: Any):
     # --- routing --------------------------------------------------------------
 
     def after_intake(state: CaseState) -> str:
-        return "close" if state.get("status") == "consent_required" else "kyc"
+        return "close" if state.get("status") == "consent_required" else "onboard"
 
     def after_kyc(state: CaseState) -> list[str]:
         if state.get("status") == "unknown_customer":
             return ["close"]
-        return ["gather_bank", "gather_bureau", "gather_agri"]
+        return ["gather_bank", "gather_bureau", "gather_agri", "check_documents"]
 
     def after_decide(state: CaseState) -> str:
         return {"green": "offer", "amber": "request_documents", "decline": "decline"}[
@@ -557,10 +656,10 @@ def build_graph(deps: Deps, checkpointer: Any):
         ]
 
     def after_request(state: CaseState) -> str:
-        return "await_documents" if state.get("requests") else "draft_memo"
+        return "await_documents" if state.get("awaiting") else "draft_memo"
 
     def after_documents(state: CaseState) -> str:
-        return "kyc" if state.get("repull") else "draft_memo"
+        return "kyc" if state.get("repull") or state.get("recheck") else "draft_memo"
 
     def after_review(state: CaseState) -> str:
         return "offer" if state["review"]["action"] == "approve" else "decline"
@@ -571,10 +670,13 @@ def build_graph(deps: Deps, checkpointer: Any):
     graph = StateGraph(CaseState)
     steps = {
         "intake": intake,
+        "onboard": onboard,
         "kyc": kyc,
         "gather_bank": gather_bank,
         "gather_bureau": gather_bureau,
         "gather_agri": gather_agri,
+        "check_documents": check_documents,
+        "tailor": tailor,
         "decide": decide_step,
         "request_documents": request_documents,
         "await_documents": await_documents,
@@ -590,11 +692,15 @@ def build_graph(deps: Deps, checkpointer: Any):
         graph.add_node(name, step, retry_policy=retry)
 
     graph.add_edge(START, "intake")
-    graph.add_conditional_edges("intake", after_intake, ["kyc", "close"])
+    graph.add_conditional_edges("intake", after_intake, ["onboard", "close"])
+    graph.add_edge("onboard", "kyc")
     graph.add_conditional_edges(
-        "kyc", after_kyc, ["gather_bank", "gather_bureau", "gather_agri", "close"]
+        "kyc",
+        after_kyc,
+        ["gather_bank", "gather_bureau", "gather_agri", "check_documents", "close"],
     )
-    graph.add_edge(["gather_bank", "gather_bureau", "gather_agri"], "decide")
+    graph.add_edge(["gather_bank", "gather_bureau", "gather_agri", "check_documents"], "tailor")
+    graph.add_edge("tailor", "decide")
     graph.add_conditional_edges("decide", after_decide, ["offer", "request_documents", "decline"])
     graph.add_conditional_edges(
         "request_documents", after_request, ["await_documents", "draft_memo"]

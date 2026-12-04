@@ -56,21 +56,46 @@ def derive_features(
     land_name_match = name_similarity(name, land["owner_name"]) if land else None
     land_encumbered = any(p["encumbered"] for p in land["parcels"]) if land else None
     land_area = land["total_area_acres"] if land else None
+    crop = application.get("crop")
+    claimed_acres = float(application.get("acres") or 0)
     sown = None
-    if crops is not None:
-        sown = sum(c["area_acres"] for c in crops if c["crop"] == application["crop"])
+    if crops is not None and crop:
+        sown = sum(c["area_acres"] for c in crops if c["crop"] == crop)
     verified_acres = 0.0
     if land and sown is not None:
-        verified_acres = min(float(application["acres"]), land_area, sown)
+        verified_acres = min(claimed_acres, land_area, sown)
+
+    # What the applicant typed, against the bank's record (only for live applicants).
+    typed = (application.get("applicant") or {}).get("name")
+    applicant_name_match = name_similarity(typed, name) if typed and name else None
+
+    # Documents the applicant uploaded, as checked by the journey.
+    docs = facts.get("documents") or {}
+    checks = docs.get("checks") or []
+    quote = (docs.get("by_kind") or {}).get("tractor_quotation")
+    asset_price = float(application["asset_price"]) if application.get("asset_price") else None
+    quoted = quote.get("price") if quote else None
+    tolerance = params.get("quote_tolerance_pct", 5) / 100
 
     bureau_found = bool(bureau and bureau.get("found"))
     annual_credits = account["total_credits"] if account else None
 
     return {
         "requested_amount": requested,
-        "crop": application["crop"],
-        "season": application["season"],
-        "acres_claimed": float(application["acres"]),
+        "product": application.get("product", "crop-loan"),
+        "crop": crop,
+        "season": application.get("season", "annual"),
+        "acres_claimed": claimed_acres,
+        "applicant_name_match": applicant_name_match,
+        # Documents
+        "docs_uploaded": len(checks),
+        "doc_checks_failed": sum(1 for c in checks if c["result"] == "failed"),
+        "asset_price": asset_price,
+        "quotation_found": (quote is not None) if application.get("asset_price") else None,
+        "asset_price_verified": quoted,
+        "quotation_price_matches": (
+            abs(quoted - asset_price) <= asset_price * tolerance if quoted and asset_price else None
+        ),
         # KYC
         "watchlist_hit": screening["hit"] if screening else None,
         "ckyc_found": ckyc is not None,

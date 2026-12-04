@@ -1,0 +1,120 @@
+{# Panels the underwriter reads before deciding: who applied, CIBIL, documents, tailoring. #}
+{% if applicant %}
+<section class="tile" aria-labelledby="who-h">
+  <h2 id="who-h">Applicant, as typed in the chat</h2>
+  <table class="dense">
+    <thead><tr><th></th><th>Typed by the applicant</th><th>Bank's record</th></tr></thead>
+    <tbody>
+    {% for label, typed, record in applicant.rows %}
+      <tr><td>{{ label }}</td><td>{{ typed or "" }}</td><td>{{ record or "not read yet" }}{% if typed and record and typed != record %} <span class="pill sun">differs</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <dl class="pairs">
+    {% for label, value in applicant.extra %}{% if value %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endif %}{% endfor %}
+    {% if applicant.customer_id %}<dt>Customer</dt><dd><span class="ident">{{ applicant.customer_id }}</span>{% if applicant.origin == "onboarded" %} <span class="pill">opened by this application</span>{% endif %}</dd>{% endif %}
+  </dl>
+  <p><a href="/apply/{{ case.case_id }}">Read the conversation</a></p>
+</section>
+{% endif %}
+
+{% if cibil %}
+<section class="tile" aria-labelledby="cibil-h">
+  <h2 id="cibil-h">Credit report <span class="hint">{{ cibil.bureau }}</span></h2>
+  {% if not cibil.found %}
+  <p><span class="pill sun">No credit history</span> The bureau has no record for this PAN: the applicant is new to credit.</p>
+  {% else %}
+  <div class="cibil-head">
+    <p class="cibil-score"><span class="pill {{ cibil.colour }}">{{ cibil.band }}</span> <strong>{{ cibil.score }}</strong> <span class="hint">of 900</span></p>
+    <svg class="gauge" viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="Score {{ cibil.score }} on a scale of 300 to 900">
+      <rect class="g-poor" x="0" y="2" width="58.3" height="6"/>
+      <rect class="g-fair" x="58.3" y="2" width="8.4" height="6"/>
+      <rect class="g-good" x="66.7" y="2" width="33.3" height="6"/>
+      <rect class="g-mark" x="{{ cibil.position - 0.6 }}" y="0" width="1.2" height="10"/>
+    </svg>
+    <p class="hint">300 to 900. Below 650 is poor, 650 to 699 fair, 700 and above good.</p>
+  </div>
+  <dl class="pairs">
+    <dt>Active loans elsewhere</dt><dd>{{ cibil.active_loans }}</dd>
+    <dt>Outstanding</dt><dd>{{ cibil.outstanding | inr }}</dd>
+    <dt>Worst delay, 24 months</dt><dd>{{ cibil.max_dpd_24m }} days</dd>
+    <dt>Written off, 24 months</dt><dd>{% if cibil.written_off %}<span class="pill rose">Yes</span>{% else %}No{% endif %}</dd>
+    <dt>Enquiries, 6 months</dt><dd>{{ cibil.enquiries_6m }}</dd>
+    <dt>Report</dt><dd><span class="ident">{{ cibil.report_id }}</span></dd>
+  </dl>
+  {% if cibil.accounts %}
+  <div class="table-wrap">
+  <table class="dense">
+    <thead><tr><th>Account</th><th>Lender</th><th class="num">Sanctioned</th><th class="num">Outstanding</th><th>Status</th><th>Last 24 months</th></tr></thead>
+    <tbody>
+    {% for account in cibil.accounts %}
+      <tr>
+        <td>{{ account.type }}<br><span class="hint">opened {{ account.opened | day }}</span></td>
+        <td>{{ account.lender }}</td>
+        <td class="num">{{ account.sanctioned | inr }}</td>
+        <td class="num">{{ account.outstanding | inr }}</td>
+        <td>{% if account.status == "Written off" %}<span class="pill rose">{{ account.status }}</span>{% else %}{{ account.status }}{% endif %}</td>
+        <td><span class="dpd" title="Days past due each month, oldest on the left">{% for cell in account.cells %}<span class="dpd-cell {{ cell.colour }}" title="{{ cell.dpd }} days past due"></span>{% endfor %}</span>{% if account.max_dpd %} <span class="hint">worst {{ account.max_dpd }} days</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
+{% if doc_checks %}
+<section class="tile" aria-labelledby="checks-h">
+  <h2 id="checks-h">Documents the applicant uploaded</h2>
+  <p class="hint">The journey read each file and compared it with the application. A photo or scan it cannot read is left for you to check by eye.</p>
+  {% for doc in doc_checks %}
+  <div class="doc-check">
+    <h3>{% if doc.result == "passed" %}<span class="pill mint">Matches</span>{% elif doc.result == "failed" %}<span class="pill rose">Does not match</span>{% else %}<span class="pill sun">Check by eye</span>{% endif %} <a href="/documents/{{ doc.doc_id }}" target="_blank" rel="noopener">{{ doc.label }}</a></h3>
+    {% if doc.checks %}
+    <table class="dense">
+      <thead><tr><th>Check</th><th>Application</th><th>Document</th><th>Result</th></tr></thead>
+      <tbody>
+      {% for item in doc.checks %}
+        <tr><td>{{ item.label }}</td><td>{{ item.expected if item.expected is not none else "" }}</td><td>{{ item.found if item.found is not none else "not shown" }}</td>
+            <td>{% if item.result == "passed" %}Matches{% elif item.result == "failed" %}<strong>Does not match</strong>{% else %}Not shown{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% elif doc.note %}<p>{{ doc.note }}</p>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if tailoring %}
+<section class="tile" aria-labelledby="tailor-h">
+  <h2 id="tailor-h">Tailored to this borrower</h2>
+  {% set flow = tailoring.cash_flow %}
+  {% if flow and flow.months %}
+  {% set top = flow.months | map(attribute="amount") | max %}
+  <p class="hint">Account inflows, the last 12 months{% if flow.pattern == "seasonal" %}: seasonal, {{ (flow.peak_share * 100) | round | int }}% in the two busiest months{% elif flow.pattern == "steady" %}: steady through the year{% endif %}.</p>
+  {% set n = flow.months | length %}
+  <svg class="flow" viewBox="0 0 {{ n * 10 }} 44" role="img" aria-label="Monthly inflows over the last {{ n }} months">
+    {% for month in flow.months %}
+    {% set h = ((month.amount / top * 32) if top else 0) | round(1) %}
+    <rect class="flow-bar{% if month.month[5:] | int in flow.peaks %} peak{% endif %}" x="{{ loop.index0 * 10 + 1.5 }}" y="{{ 34 - h }}" width="7" height="{{ h }}"><title>{{ month.month }}: {{ month.amount | inr }}</title></rect>
+    <text class="flow-label" x="{{ loop.index0 * 10 + 5 }}" y="42" text-anchor="middle">{{ month.month[5:] }}</text>
+    {% endfor %}
+  </svg>
+  {% endif %}
+  <ul class="reasons">
+    {% for choice in tailoring.choices %}
+    <li><strong>{{ choice.choice }}.</strong> {{ choice.why }}{% if choice.policy_ref %} <a class="ref" href="/policy?q={{ choice.policy_ref | urlencode }}">{{ choice.policy_ref }}</a>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if tailoring.alternatives %}
+  <h3>Other products this applicant could ask about</h3>
+  <ul class="reasons">
+    {% for alt in tailoring.alternatives %}<li>{{ alt.name }}: {{ alt.tagline }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  <p class="hint">Tailoring picks the repayment plan the product's rules allow for this cash flow. It does not decide the loan: the rules do, and you do.</p>
+</section>
+{% endif %}

@@ -1,10 +1,21 @@
 # agriSimulation
 
-A working simulation of an AI-led crop-lending platform for an Indian bank. A loan
-application travels a fixed journey: consent, KYC, bank, bureau, land and crop
-data, a rules decision, then money. Clean files go straight through. The rest
-wait for a person, with the memo, the facts and the complete audit trail beside
-the approve and reject buttons.
+A working simulation of an AI-led lending platform for an Indian bank, with two
+sides in one app:
+
+- **Applicants** sign in and chat with an assistant. It asks what they do and
+  what they need, recommends a loan from the product catalogue, collects their
+  details and documents (with a dummy copy of each for demos), checks the
+  documents, and asks them to wait while the bank's systems are read.
+- **Underwriters** sign in to a desk. Each case shows what the LangGraph journey
+  found: the applicant's own words against the bank's records, the CIBIL-style
+  credit report, every document check, the cash-flow tailoring, the limit, the
+  repayment schedule, the policy clause behind each reason and the audit trail.
+  They approve, change the amount, or reject, and the applicant sees it in the chat.
+
+Products so far: the Kisan Credit Card crop loan, and the tractor and farm
+equipment loan with instalments timed to the borrower's harvests. Clean files go
+straight through; the rest wait for a person.
 
 The journey is a **LangGraph** graph. It reaches the bank only through **MCP
 servers**, and the MCP servers reach the bank only through a simulated
@@ -56,8 +67,11 @@ the reasons behind the main design choices.
 | Rules | Scorecard, hard stops, referrals, pricing, document requests, as data | MongoDB |
 | Database and vector store | Cases, consents, audit log, policy passages | PostgreSQL with pgvector |
 | Documents | Policy PDFs, credit memo, Key Fact Statement, sanction letter, applicant uploads | Flat files, checksums in PostgreSQL |
-| Console | Desk, underwriter queue, case page, applicant chat, rules, policy search, systems | FastAPI, Jinja, HTMX |
-| Sign-in | Any Google account, or a demo sign-in when no Google client is set | OpenID Connect |
+| Applicant chat | Questions, product recommendation, dummy documents, uploads, consent, then the journey's progress | FastAPI, HTMX; an LLM when `AGRISIM_LLM` is set |
+| Document checks | Reads each uploaded PDF and compares name, PAN, land area, price and model with the application | pypdf |
+| Tailoring | Times repayments to the account's monthly inflows; lists other products that fit | Rules as data |
+| Console | Desk, underwriter queue, case page with CIBIL and document panels, products and rules, policy search, systems | FastAPI, Jinja, HTMX |
+| Sign-in | Two doors, applicant and underwriter; any Google account, or a demo sign-in when no Google client is set | OpenID Connect |
 
 ## Run it
 
@@ -172,20 +186,33 @@ and read the rules from the files shipped with the code.
 
 ## A five-minute tour
 
+**As an applicant.** On the sign-in page, use the blue door. Start a new
+application and answer the assistant: crop farming, "I want to buy a tractor",
+"6 lakh". It suggests the tractor loan and says why. Give your name, a mobile, PAN
+`BBBPB2222B` (a demo PAN with a clean CIBIL record), Sehore, any tractor model, a
+price and the acres. For each document, *Get a dummy copy*, then upload it. Agree
+and send: the assistant checks your documents, matches the repayments to your
+income and makes an offer. Try `CCCPC3333C` for a borderline file that goes to an
+underwriter, or *one with a mistake* on the quotation to see a failed check. The
+demo PANs are listed on the applicant's home page.
+
+**As an underwriter.** Sign out and use the yellow door.
+
 1. **Desk.** Press *Send all nine*. Nine scripted applicants set off and the board
    sorts them: two go straight through, five need an underwriter, two are declined.
 2. **Needs you.** Open a waiting case. Read the memo, the facts by source, the
    policy clause behind each reason and the audit trail. Approve or reject.
    Your sign-in name is written to the audit trail.
-3. **Apply by chat.** Be the applicant. Choose *Geeta Kushwaha*: her land record
-   source is down, so the assistant retries, then asks her for a land record
-   extract. Upload any PDF, then approve the case as the underwriter and accept
-   the offer in the chat.
+3. **A chat application.** Open a case that came in by chat: the applicant's
+   words beside the bank's record, the credit report with 24 months of payment
+   history per account, the document checks, and why the repayments fall when
+   they do.
 ![The desk: applications by where they are](docs/desk.png)
 
 4. **Systems.** Make `agri.land.get.v1` fail its next two calls and send a clean
    application: the third attempt succeeds and the case still goes straight through.
-5. **Rules.** The active rule set, as read from MongoDB for every decision.
+5. **Products and rules.** The catalogue, and each product's active rule set, as
+   read from MongoDB for every decision.
 
 ![A case waiting for an underwriter](docs/case.png)
 
@@ -348,7 +375,7 @@ Nothing here needs a language model or an API key. Two settings add one:
 
 | Setting | Effect | Needs |
 |---|---|---|
-| `AGRISIM_LLM` | A model writes a short assessment under the credit memo and words the chat's policy answers. Both are dropped if they state a figure that is not in the facts. | The provider's LangChain package and key, for example `pip install langchain-anthropic` and `AGRISIM_LLM=anthropic:<model>`. Not in the Docker image. |
+| `AGRISIM_LLM` | The applicant chat understands free text ("I'm Ramesh from Sehore, need a lakh for wheat") and words its questions warmly. Every value it picks out still passes the same validation, it never chooses the product or the consent, and a reworded message is dropped if it adds a number. It also writes a short assessment under the credit memo and words policy answers. | A key, for example `AGRISIM_LLM=anthropic:<model>` with `ANTHROPIC_API_KEY`, or `openai:<model>` with `OPENAI_API_KEY`, in `.env`. Both provider packages are in the Docker image; outside it, `pip install -e ".[llm]"`. |
 | `AGRISIM_EMBEDDINGS` | A real embedding model for policy search instead of the hashing embedder. | The same, for example `openai:text-embedding-3-small`. |
 
 ## Deploy on Render
@@ -382,7 +409,7 @@ src/agrisim/
   stores/        PostgreSQL, MongoDB, files, in-memory stand-ins
   documents/     PDFs, policy texts, chunking, embeddings
   web/           console: routes, sign-in, templates, styles
-tests/           180 tests
+tests/           206 tests
 ```
 
 ## Tests

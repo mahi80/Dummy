@@ -38,6 +38,7 @@ STATUS_TEXT = {
     "offer_not_accepted": "Stopped: offer not accepted",
     "unknown_customer": "Stopped: customer not found",
     "failed": "Stopped on an error",
+    "intake": "Still in the chat",
 }
 
 # What each scripted applicant is there to show.
@@ -179,6 +180,7 @@ def status_text(case: dict) -> str:
 
 def board(cases: list[dict]) -> list[dict]:
     """Cases grouped into the desk's four columns, newest first inside each."""
+    cases = [case for case in cases if case["status"] != "intake"]
     columns = [
         {"key": key, "name": name, "colour": colour, "cases": []} for key, name, colour in COLUMNS
     ]
@@ -487,6 +489,8 @@ def limit_lines(limit: dict | None) -> list[tuple[str, str]]:
     """The limit arithmetic, one line per step."""
     if not limit:
         return []
+    if limit.get("lines"):
+        return [(line["label"], inr(line["amount"])) for line in limit["lines"]]
     return [
         (
             f"Scale of finance {inr(limit['scale_of_finance'])} × "
@@ -595,14 +599,45 @@ def chat_thread(case: dict, state: dict, trail: list[dict], documents: list[dict
         doc = by_id.get(doc_id) if doc_id else None
         messages.append({"who": who, "text": text, "time": clock(record["ts"]), "doc": doc})
 
+    by_chat = bool((state.get("application") or case.get("application") or {}).get("applicant"))
     for record in trail:
         kind, detail = record["kind"], record["detail"]
-        if kind == "case.opened":
+        if kind == "chat.bot":
+            say("bot", detail["text"], record)
+        elif kind == "chat.user":
+            say("you", detail["text"], record, detail.get("doc_id"))
+        elif kind == "case.opened" and by_chat:
+            continue
+        elif kind == "consent.granted" and by_chat:
+            continue
+        elif kind == "documents.checked" and by_chat:
+            checks = detail.get("checks") or []
+            if checks:
+                good = [c["label"] for c in checks if c["result"] == "passed"]
+                bad = [c for c in checks if c["result"] == "failed"]
+                unread = [c["label"] for c in checks if c["result"] == "unreadable"]
+                parts = []
+                if good:
+                    parts.append("these match your application: " + ", ".join(good).lower())
+                for c in bad:
+                    wrong = [x["label"].lower() for x in c["checks"] if x["result"] == "failed"]
+                    parts.append(f"{c['label'].lower()} does not: {', '.join(wrong)}")
+                if unread:
+                    parts.append(
+                        "a loan officer will read " + ", ".join(unread).lower() + " by eye"
+                    )
+                say("bot", "I have checked your documents: " + "; ".join(parts) + ".", record)
+        elif kind == "product.tailored" and by_chat:
+            first = (detail.get("tailoring") or {}).get("choices") or []
+            if first:
+                say("bot", f"I have matched the repayments to your income. {first[0]['choice']}. "
+                    f"{first[0]['why']}", record)  # fmt: skip
+        elif kind == "case.opened":
             ask = detail["application"]
             say(
                 "you",
                 f"I would like a crop loan of {inr(ask['requested_amount'])} to grow "
-                f"{ask['crop']} on {ask['acres']:g} acres.",
+                f"{ask.get('crop')} on {float(ask.get('acres') or 0):g} acres.",
                 record,
             )
         elif kind == "consent.granted":
@@ -669,12 +704,18 @@ def chat_thread(case: dict, state: dict, trail: list[dict], documents: list[dict
                 say("bot", "A loan officer has approved your application.", record)
         elif kind == "offer.made":
             terms = detail["offer"]
+            how = (
+                f"You repay in {terms['installments']} {terms['repayment']} of "
+                f"{inr(terms['installment'])}, the first on {day(terms['first_due'])}."
+                if terms.get("installment")
+                else f"You repay in one payment by {day(terms['due_date'])}."
+            )
             say(
                 "bot",
                 f"Here is your offer: {inr(terms['amount'])} at {terms['annual_rate_pct']}% a "
                 f"year. The processing fee is {inr(terms['processing_fee'])}, which makes the "
-                f"yearly cost {terms['apr_pct']}% all in. You repay in one payment by "
-                f"{day(terms['due_date'])}. Please read the Key Fact Statement before you answer.",
+                f"yearly cost {terms['apr_pct']}% all in. {how} "
+                "Please read the Key Fact Statement before you answer.",
                 record,
                 f"{case['case_id']}-kfs",
             )
@@ -718,3 +759,81 @@ def chat_thread(case: dict, state: dict, trail: list[dict], documents: list[dict
     if case["status"] in ("consent_required", "unknown_customer") and state.get("notice"):
         messages.append({"who": "bot", "text": state["notice"], "time": "", "doc": None})
     return messages
+
+
+# --- the underwriter's panels for products and the applicant's own inputs -------------------
+
+
+def cibil(state: dict) -> dict | None:
+    """The bureau report shaped for the page: score band, gauge position, accounts."""
+    bureau = (state.get("facts") or {}).get("bureau")
+    if bureau is None:
+        return None
+    if not bureau.get("found"):
+        return {"found": False, "bureau": bureau.get("bureau", "Credit bureau")}
+    score = bureau["score"]
+    band = (
+        ("Excellent", "mint") if score >= 750
+        else ("Good", "mint") if score >= 700
+        else ("Fair", "sun") if score >= 650
+        else ("Poor", "rose")
+    )  # fmt: skip
+    accounts = []
+    for account in bureau.get("accounts", []):
+        cells = []
+        for dpd in reversed(account.get("dpd_24m", [])):  # oldest first, left to right
+            cells.append(
+                {"dpd": dpd, "colour": "mint" if dpd == 0 else "sun" if dpd <= 30 else "rose"}
+            )
+        accounts.append(account | {"cells": cells})
+    return {
+        "found": True,
+        "bureau": bureau.get("bureau", "Credit bureau"),
+        "score": score,
+        "band": band[0],
+        "colour": band[1],
+        # Position on a 300 to 900 scale, as a percentage for the gauge.
+        "position": round((min(max(score, 300), 900) - 300) / 6),
+        "report_id": bureau.get("report_id"),
+        "active_loans": bureau.get("active_loans"),
+        "outstanding": bureau.get("total_outstanding"),
+        "max_dpd_24m": bureau.get("max_dpd_24m"),
+        "written_off": bureau.get("written_off_24m"),
+        "enquiries": bureau.get("enquiries", []),
+        "enquiries_6m": bureau.get("enquiries_6m"),
+        "accounts": accounts,
+    }
+
+
+def document_checks(state: dict) -> list[dict]:
+    return ((state.get("facts") or {}).get("documents") or {}).get("checks") or []
+
+
+def applicant_card(case: dict, state: dict) -> dict | None:
+    """What a chat applicant typed, beside what the bank's records say."""
+    app = state.get("application") or case.get("application") or {}
+    typed = app.get("applicant")
+    if not typed:
+        return None
+    customer = (state.get("facts") or {}).get("customer") or {}
+    features = (state.get("decision") or {}).get("features") or {}
+    rows = [
+        ("Name", typed.get("name"), customer.get("name")),
+        ("PAN", typed.get("pan"), customer.get("pan")),
+        ("Mobile", typed.get("mobile"), customer.get("mobile")),
+        ("District", typed.get("district"), (customer.get("address") or {}).get("district")),
+    ]
+    extra = [("Purpose", app.get("purpose"))]
+    for key, label in (("crop", "Crop"), ("acres", "Acres claimed"), ("asset_model", "Asset"),
+                       ("asset_price", "Declared price")):  # fmt: skip
+        if app.get(key) is not None:
+            value = app[key]
+            extra.append((label, inr(value) if key == "asset_price" else
+                          f"{value:g}" if isinstance(value, float) else value))  # fmt: skip
+    return {
+        "rows": rows,
+        "extra": extra,
+        "name_match": features.get("applicant_name_match"),
+        "origin": customer.get("origin"),
+        "customer_id": customer.get("customer_id"),
+    }

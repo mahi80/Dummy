@@ -1,4 +1,4 @@
-"""The state a crop-loan case carries through the graph."""
+"""The state a loan case carries through the graph."""
 
 from __future__ import annotations
 
@@ -26,12 +26,15 @@ class CaseState(TypedDict, total=False):
     consent: dict[str, Any]
     facts: Annotated[dict[str, Any], merge]  # raw answers from the systems, by source
     data_gaps: Annotated[list[str], gaps]  # sources that did not answer
+    tailoring: dict[str, Any]  # cash-flow pattern, repayment plan and alternatives
     decision: dict[str, Any]  # what the rule engine returned
     policy_refs: list[dict[str, Any]]  # policy clauses behind the reasons
-    requests: list[dict[str, Any]]  # documents the applicant is being asked for
+    requests: list[dict[str, Any]]  # documents the applicant was last asked for
+    awaiting: bool  # a new request is out, so the graph waits for the applicant
     supplied: dict[str, str | None]  # request key -> document sent, or None if declined
     ask_rounds: int  # how many times the applicant has been asked
     repull: bool  # the applicant asked for their records to be read again
+    recheck: bool  # the applicant sent documents the journey can check, so decide again
     memo: str
     review: dict[str, Any]  # the underwriter's answer
     offer: dict[str, Any]  # final terms put to the borrower

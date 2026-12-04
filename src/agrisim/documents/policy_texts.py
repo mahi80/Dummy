@@ -51,6 +51,11 @@ POLICY_LIBRARY: list[dict] = [
                 "When the central KYC registry holds no record for the applicant, the applicant is asked for an officially valid document and the application goes to an underwriter.",
             ),
             (
+                "CP-2.6",
+                "Documents uploaded by the applicant",
+                "Every document the applicant uploads is read and compared with the application: the name, the PAN, the land area and, for an asset, the price. A document that does not match sends the application to an underwriter, and a file that cannot be read is checked by eye. An uploaded document never approves a loan by itself.",
+            ),
+            (
                 "CP-3.1",
                 "Watchlists",
                 "An applicant who matches a sanctions list or the bank's negative list is declined. The digital journey has no override for a watchlist match. The applicant is not told of the match.",
@@ -196,6 +201,73 @@ POLICY_LIBRARY: list[dict] = [
                 "KC-5",
                 "Data minimisation",
                 "The journey collects only the fields it needs, and identifiers such as PAN and mobile number are masked in the audit log.",
+            ),
+        ],
+    },
+    {
+        "doc_id": "policy-farm-mechanisation",
+        "title": "Tractor and farm equipment loan policy (simulated)",
+        "file": "policy/farm-mechanisation-loan-policy.pdf",
+        "clauses": [
+            (
+                "FM-1.1",
+                "Purpose",
+                "This policy governs term loans to farmers for a tractor, a power tiller, a harvester or another farm machine, bought new from an authorised dealer.",
+            ),
+            (
+                "FM-2.1",
+                "Application",
+                "The applicant states the make and model, the dealer and the price, and uploads the dealer's quotation with their PAN, a masked Aadhaar and the record of rights for their land.",
+            ),
+            (
+                "FM-2.2",
+                "Dealer quotation",
+                "The price on the dealer's quotation must agree with the price in the application within five per cent, and the quotation must be in the applicant's name. A missing or differing quotation sends the application to an underwriter, who may ask for a fresh one.",
+            ),
+            (
+                "FM-3.1",
+                "Land holding",
+                "A tractor loan normally needs at least two acres of land held by the applicant, so the machine can be used and earn. A smaller holding is referred to an underwriter, who may accept custom hiring income as support.",
+            ),
+            (
+                "FM-3.2",
+                "Land record",
+                "The land must be recorded in the applicant's name, or the applicant must show their right to farm it. The land record is read from the state's land-records system with the applicant's consent.",
+            ),
+            (
+                "FM-3.3",
+                "Encumbrance",
+                "Land with a charge already recorded is referred to an underwriter.",
+            ),
+            (
+                "FM-4.1",
+                "Repayment",
+                "The loan is repaid in instalments over up to seven years. Interest is charged on the reducing balance.",
+            ),
+            (
+                "FM-4.2",
+                "Instalments timed to harvests",
+                "Where the applicant's account shows seasonal income, instalments are half-yearly and fall in the month after the busiest month of the year, and six months later, so each payment follows the money coming in.",
+            ),
+            (
+                "FM-4.3",
+                "Monthly instalments",
+                "Where income arrives evenly through the year, or there is no account history to time payments to, instalments are monthly.",
+            ),
+            (
+                "FM-5.1",
+                "Limit",
+                "The bank lends up to eighty-five per cent of the price; the applicant pays the rest as margin. The loan is also limited to what thirty-five per cent of the applicant's yearly account inflows can repay over the tenor. The lower of the two is the eligible limit.",
+            ),
+            (
+                "FM-5.2",
+                "Security",
+                "The tractor is hypothecated to the bank. A loan above ten lakh rupees needs further security and an underwriter's approval.",
+            ),
+            (
+                "FM-5.3",
+                "Pricing",
+                "The interest rate follows the credit score of the application: 9.5 per cent a year from a score of 80, 10.25 per cent from 65, and 11 per cent below.",
             ),
         ],
     },

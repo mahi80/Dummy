@@ -1,4 +1,9 @@
-"""Sign-in for the console.
+"""Sign-in for the two sides of the app: applicants and underwriters.
+
+Everyone signs in as one of two roles. An applicant sees only the chat and their
+own applications. An underwriter sees the desk, every case, the rules and the
+systems, and may approve or reject (if `AGRISIM_UNDERWRITERS` is set, only the
+emails on it may sign in as underwriters).
 
 Two ways in:
 
@@ -29,10 +34,17 @@ from agrisim.config import Settings
 SESSION_USER = "user"
 SESSION_CSRF = "csrf"
 SESSION_NEXT = "next"
+SESSION_ROLE = "role_wanted"
+APPLICANT, UNDERWRITER = "applicant", "underwriter"
+ROLES = (APPLICANT, UNDERWRITER)
 
 
 class NotSignedIn(Exception):
     """The request needs a signed-in user."""
+
+
+class WrongRole(Exception):
+    """The page belongs to the other side of the app."""
 
 
 class BadRequestToken(Exception):
@@ -47,6 +59,24 @@ def require_user(request: Request) -> dict:
     user = current_user(request)
     if user is None:
         raise NotSignedIn
+    return user
+
+
+def role_of(user: dict) -> str:
+    return user.get("role") or UNDERWRITER
+
+
+def require_underwriter(request: Request) -> dict:
+    user = require_user(request)
+    if role_of(user) != UNDERWRITER:
+        raise WrongRole
+    return user
+
+
+def require_applicant(request: Request) -> dict:
+    user = require_user(request)
+    if role_of(user) != APPLICANT:
+        raise WrongRole
     return user
 
 
@@ -68,6 +98,8 @@ async def check_csrf(request: Request) -> None:
 
 def can_review(settings: Settings, user: dict) -> bool:
     """Whether this person may approve or reject cases."""
+    if role_of(user) != UNDERWRITER:
+        return False
     return not settings.underwriters or user["id"].lower() in settings.underwriters
 
 
@@ -81,6 +113,8 @@ def safe_next(target: str | None) -> str:
 def _sign_in(request: Request, user: dict[str, Any]) -> str:
     """Start a fresh session for `user`. Returns where to send them."""
     target = safe_next(request.session.get(SESSION_NEXT))
+    if target == "/" and user.get("role") == APPLICANT:
+        target = "/apply"
     request.session.clear()
     request.session[SESSION_USER] = user
     request.session[SESSION_CSRF] = secrets.token_urlsafe(32)
@@ -102,6 +136,7 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
         )
 
     def login_page(request: Request, error: str | None = None, status: int = 200) -> Response:
+        wanted = request.session.get(SESSION_ROLE)
         return templates.TemplateResponse(
             request,
             "login.html",
@@ -111,6 +146,8 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
                 "error": error,
                 "csrf": csrf_token(request),
                 "domains": settings.allowed_domains,
+                "wanted": wanted if wanted in ROLES else None,
+                "staff_listed": bool(settings.underwriters),
             },
             status_code=status,
         )
@@ -122,11 +159,15 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
         return str(request.url_for("auth_callback"))
 
     @router.get("/login")
-    async def login(request: Request, next: str | None = None):
+    async def login(request: Request, next: str | None = None, role: str | None = None):
         if current_user(request):
             return RedirectResponse(safe_next(next), status_code=303)
         if next:
             request.session[SESSION_NEXT] = safe_next(next)
+            if next.startswith("/apply"):
+                request.session[SESSION_ROLE] = APPLICANT
+        if role in ROLES:
+            request.session[SESSION_ROLE] = role
         return login_page(request)
 
     @router.get("/privacy")
@@ -144,7 +185,8 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
         )
 
     @router.get("/auth/google")
-    async def auth_google(request: Request):
+    async def auth_google(request: Request, role: str = APPLICANT):
+        request.session[SESSION_ROLE] = role if role in ROLES else APPLICANT
         if google is None:
             return login_page(request, "Google sign-in is not set up on this server.", 503)
         try:
@@ -171,6 +213,11 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
         domain = email.rsplit("@", 1)[-1]
         if settings.allowed_domains and domain not in settings.allowed_domains:
             return login_page(request, f"Accounts from {domain} cannot sign in here.", 403)
+        role = request.session.get(SESSION_ROLE) or APPLICANT
+        if role == UNDERWRITER and settings.underwriters and email not in settings.underwriters:
+            return login_page(
+                request, f"{email} is not on this bank's underwriter list. Apply as a customer, "
+                "or ask an administrator to add you.", 403)  # fmt: skip
         target = _sign_in(
             request,
             {
@@ -178,6 +225,7 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
                 "email": email,
                 "name": str(info.get("name") or email),
                 "provider": "google",
+                "role": role,
             },
         )
         return RedirectResponse(target, status_code=303)
@@ -191,10 +239,14 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
         name = re.sub(r"\s+", " ", str(form.get("name") or "")).strip()[:60]
         if not re.fullmatch(r"[\w .'-]{2,60}", name):
             return login_page(request, "Enter a name of 2 to 60 letters.", 422)
+        role = str(form.get("role") or UNDERWRITER)
+        role = role if role in ROLES else UNDERWRITER
         slug = re.sub(r"[^a-z0-9]+", ".", name.lower()).strip(".")
+        # The same name on the two sides is two different people in the audit trail.
+        ident = f"{slug}@demo.local" if role == UNDERWRITER else f"{slug}@applicant.demo.local"
         target = _sign_in(
             request,
-            {"id": f"{slug}@demo.local", "email": None, "name": name, "provider": "demo"},
+            {"id": ident, "email": None, "name": name, "provider": "demo", "role": role},
         )
         return RedirectResponse(target, status_code=303)
 

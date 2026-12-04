@@ -2,7 +2,7 @@
   "_id": "crop-loan:1",
   "product": "crop-loan",
   "version": 1,
-  "status": "active",
+  "status": "retired",
   "title": "Digital crop loan: simulated credit policy",
   "approved_by": "Credit policy committee (simulated)",
   "effective_from": "2026-12-01",

@@ -1,0 +1,187 @@
+"""Documents an applicant uploads, and how each one is checked.
+
+Each kind names the fields printed on it ("Label: value" lines in the dummy
+copies), and the checks that compare those fields with the application. A file
+whose text cannot be read (a photo, a scan) is not failed: it is marked for a
+person to check by eye.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from agrisim.money import inr
+from agrisim.rules.features import name_similarity
+
+NAME_MATCH_MIN = 0.8
+
+
+@dataclass(frozen=True)
+class Kind:
+    key: str
+    label: str
+    hint: str
+    fields: dict[str, tuple[str, ...]]  # our field -> labels that may print it
+    checks: tuple[str, ...] = field(default=())
+
+
+KINDS: dict[str, Kind] = {
+    "pan_card": Kind(
+        "pan_card",
+        "PAN card",
+        "A copy of your PAN card.",
+        {
+            "name": ("Name",),
+            "pan": ("Permanent Account Number", "PAN"),
+            "dob": ("Date of birth", "DOB"),
+        },
+        ("name", "pan"),
+    ),
+    "aadhaar_card": Kind(
+        "aadhaar_card",
+        "Aadhaar card (masked)",
+        "A masked Aadhaar: only the last four digits showing.",
+        {"name": ("Name",), "aadhaar": ("Aadhaar", "Aadhaar number"), "district": ("District",)},
+        ("name", "masked"),
+    ),
+    "land_record": Kind(
+        "land_record",
+        "Land record extract",
+        "The record of rights for the land you farm, such as a 7/12 extract or khatauni.",
+        {
+            "owner": ("Owner", "Name of holder", "Khatedar"),
+            "district": ("District",),
+            "area": ("Area (acres)", "Area"),
+            "survey": ("Survey no", "Khasra no"),
+        },
+        ("owner", "area"),
+    ),
+    "tractor_quotation": Kind(
+        "tractor_quotation",
+        "Dealer quotation",
+        "The dealer's written quotation, with the model, the price and your name.",
+        {
+            "buyer": ("Customer", "Quoted to", "Buyer"),
+            "model": ("Model",),
+            "price": ("Total price", "Price"),
+            "dealer": ("Dealer",),
+        },
+        ("buyer", "price", "model"),
+    ),
+}
+
+_AMOUNT = re.compile(r"(?:rs\.?|inr|₹)?\s*([0-9][0-9,]*(?:\.[0-9]+)?)", re.I)
+
+
+def parse_amount(text: str | None) -> float | None:
+    if not text:
+        return None
+    found = _AMOUNT.search(text)
+    return float(found.group(1).replace(",", "")) if found else None
+
+
+def read_fields(kind: Kind, text: str) -> dict[str, str]:
+    """Pick "Label: value" lines out of a document's text."""
+    found: dict[str, str] = {}
+    lines = [line.strip() for line in text.splitlines() if ":" in line]
+    for key, labels in kind.fields.items():
+        for line in lines:
+            label, _, value = line.partition(":")
+            if any(label.strip().lower() == candidate.lower() for candidate in labels):
+                found[key] = value.strip()
+                break
+    return found
+
+
+def check(
+    kind_key: str, text: str | None, application: dict[str, Any], tolerance_pct: float = 5
+) -> dict:
+    """Compare one uploaded document with the application."""
+    kind = KINDS[kind_key]
+    applicant = application.get("applicant") or {}
+    result: dict[str, Any] = {"kind": kind_key, "label": kind.label, "checks": [], "fields": {}}
+    if not text or not text.strip():
+        result["result"] = "unreadable"
+        result["note"] = "No text could be read from the file. A person needs to check it by eye."
+        return result
+    fields = read_fields(kind, text)
+    result["fields"] = fields
+    if not fields:
+        result["result"] = "unreadable"
+        result["note"] = "The file has text, but none of the fields this document should show."
+        return result
+
+    def add(label: str, expected: Any, found: Any, ok: bool | None) -> None:
+        result["checks"].append(
+            {"label": label, "expected": expected, "found": found,
+             "result": "missing" if ok is None else "passed" if ok else "failed"}
+        )  # fmt: skip
+
+    name = applicant.get("name") or ""
+    for check_key in kind.checks:
+        if check_key in ("name", "owner", "buyer"):
+            seen = fields.get(check_key)
+            score = name_similarity(name, seen) if seen and name else None
+            add(
+                f"{'Owner' if check_key == 'owner' else 'Name'} matches the applicant",
+                name,
+                seen,
+                None if score is None else score >= NAME_MATCH_MIN,
+            )
+        elif check_key == "pan":
+            seen = (fields.get("pan") or "").replace(" ", "").upper()
+            add(
+                "PAN matches the application",
+                applicant.get("pan"),
+                seen or None,
+                None if not seen else seen == applicant.get("pan"),
+            )
+        elif check_key == "masked":
+            seen = fields.get("aadhaar") or ""
+            digits = re.sub(r"\D", "", seen)
+            add(
+                "Aadhaar is masked (last 4 digits only)",
+                "XXXX XXXX 1234",
+                seen or None,
+                None if not seen else len(digits) <= 4,
+            )
+        elif check_key == "area":
+            seen = parse_amount(fields.get("area"))
+            claimed = float(application.get("acres") or 0)
+            add(
+                "Area covers the acres in the application",
+                f"{claimed:g} acres",
+                None if seen is None else f"{seen:g} acres",
+                None if seen is None else seen + 0.01 >= claimed,
+            )
+        elif check_key == "price":
+            seen = parse_amount(fields.get("price"))
+            declared = float(application.get("asset_price") or 0)
+            if seen is not None:
+                result["price"] = seen
+            ok = (
+                None
+                if seen is None or not declared
+                else (abs(seen - declared) <= declared * tolerance_pct / 100)
+            )
+            add(
+                f"Price within {tolerance_pct:g}% of the application",
+                inr(declared) if declared else None,
+                None if seen is None else inr(seen),
+                ok,
+            )
+        elif check_key == "model":
+            seen = fields.get("model")
+            declared = str(application.get("asset_model") or "")
+            score = name_similarity(declared, seen) if seen and declared else None
+            add(
+                "Model matches the application",
+                declared,
+                seen,
+                None if score is None else score >= 0.6,
+            )
+    results = {c["result"] for c in result["checks"]}
+    result["result"] = "failed" if "failed" in results else "passed"
+    return result

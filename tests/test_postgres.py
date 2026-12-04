@@ -127,11 +127,12 @@ async def test_a_paused_case_survives_a_restart_and_resumes(pg_settings):
 async def test_policy_files_lost_from_disk_come_back_on_the_next_start(pg_settings):
     """A host without a persistent disk loses the files; the records in the database remain."""
     async with open_platform(pg_settings) as first:
-        lost = first.files.path(POLICY_LIBRARY[0]["file"])
+        path = (await first.store.get_document(POLICY_LIBRARY[0]["doc_id"]))["path"]
+        lost = first.files.path(path)
         assert lost.exists()
         lost.unlink()
     async with open_platform(pg_settings) as second:
-        assert second.files.exists(POLICY_LIBRARY[0]["file"])
+        assert second.files.exists(path)
         assert len(await second.store.list_documents(kind="policy")) == len(POLICY_LIBRARY)
 
 

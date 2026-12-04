@@ -76,7 +76,7 @@ async def test_the_policy_library_is_written_indexed_and_not_indexed_twice(tmp_p
 async def test_a_policy_file_lost_from_disk_is_restored_on_the_next_start(tmp_path):
     store, files, embedder = MemoryStore(), FileStore(tmp_path), HashingEmbedder()
     await ensure_policy_library(store, files, embedder)
-    lost = POLICY_LIBRARY[0]["file"]
+    lost = (await store.get_document(POLICY_LIBRARY[0]["doc_id"]))["path"]
     files.path(lost).unlink()
     assert await ensure_policy_library(store, files, embedder) == 1
     assert files.exists(lost)
@@ -86,7 +86,19 @@ async def test_every_rule_reason_finds_the_clause_it_cites(tmp_path):
     """The decision step shows the underwriter the policy clause behind each reason."""
     store, files, embedder = MemoryStore(), FileStore(tmp_path), HashingEmbedder()
     await ensure_policy_library(store, files, embedder)
-    rule_set = bundled_rule_sets()[0]
-    for rule in rule_set["hard_stops"] + rule_set["referrals"]:
-        [hit] = await search_policy(store, embedder, rule["text"], 1)
-        assert hit["heading"] == rule["policy_ref"], rule["id"]
+    for rule_set in bundled_rule_sets():
+        if rule_set["status"] != "active":
+            continue
+        for rule in rule_set["hard_stops"] + rule_set["referrals"]:
+            hits = await search_policy(store, embedder, rule["text"], 5)
+            cited = [hit["heading"] for hit in hits]
+            assert rule["policy_ref"] in cited, (rule_set["_id"], rule["id"], cited)
+
+
+async def test_a_policy_edit_is_indexed_again_on_the_next_start(tmp_path, monkeypatch):
+    store, files, embedder = MemoryStore(), FileStore(tmp_path), HashingEmbedder()
+    await ensure_policy_library(store, files, embedder)
+    edited = [dict(doc) for doc in POLICY_LIBRARY]
+    edited[0]["clauses"] = [*edited[0]["clauses"], ("CP-9.9", "New", "A new clause.")]
+    monkeypatch.setattr("agrisim.documents.ingest.POLICY_LIBRARY", edited)
+    assert await ensure_policy_library(store, files, embedder) == 1

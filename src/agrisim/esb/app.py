@@ -49,6 +49,7 @@ class Service:
 
 CATALOGUE: tuple[Service, ...] = (
     Service("cbs.customer.get.v1", "GET", "/cbs/v1/customers/{customer_id}", "core banking"),
+    Service("cbs.customer.open.v1", "POST", "/cbs/v1/customers", "core banking", writes=True),
     Service(
         "cbs.account.summary.v1",
         "GET",
@@ -103,6 +104,16 @@ class BookLoanRequest(BaseModel):
     amount: float = Field(gt=0)
     annual_rate_pct: float = Field(ge=0)
     due_date: str
+
+
+class OpenCustomerRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    pan: str = Field(pattern=r"^([A-Z]{5}[0-9]{4}[A-Z]|SIMPAN[0-9]{4})$")
+    mobile: str | None = Field(default=None, max_length=20)
+    district: str | None = None
+    sector: str = "crop_farming"
+    crop: str | None = None
+    acres: float | None = Field(default=None, gt=0, le=500)
 
 
 class ScreeningRequest(BaseModel):
@@ -283,6 +294,10 @@ def create_esb_app(world: World, audit: JsonlLog, faults: FaultPlan | None = Non
     @route("cbs.customer.get.v1")
     async def get_customer(request: Request, customer_id: str):
         return _ok(request, cbs.get_customer(customer_id))
+
+    @route("cbs.customer.open.v1")
+    async def open_customer(request: Request, body: OpenCustomerRequest):
+        return _ok(request, cbs.open_customer(body.model_dump()))
 
     @route("cbs.account.summary.v1")
     async def get_account_summary(request: Request, customer_id: str, months: int = 12):

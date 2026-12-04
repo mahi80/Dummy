@@ -7,6 +7,7 @@ from dataclasses import asdict
 from agrisim.sot.errors import SotError
 from agrisim.world.generator import months_before
 from agrisim.world.model import Customer, Txn, World
+from agrisim.world.onboard import open_customer
 
 
 class CoreBanking:
@@ -32,7 +33,14 @@ class CoreBanking:
             "kyc": {"status": c.kyc_status, "last_updated": c.kyc_last_updated, "risk": c.kyc_risk},
             "farmer_id": c.farmer_id,
             "account_no": c.account_no,
+            "sector": c.sector,
+            "origin": c.origin,
         }
+
+    def open_customer(self, details: dict) -> dict:
+        """Find a customer by PAN, or open one. Safe to repeat: the PAN is the key."""
+        customer, opened = open_customer(self.world, details)
+        return self.get_customer(customer.customer_id) | {"opened": opened}
 
     def account_summary(self, customer_id: str, months: int = 12) -> dict:
         c = self._customer(customer_id)
@@ -41,6 +49,12 @@ class CoreBanking:
         window = [t for t in c.transactions if start <= t.date < today.isoformat()]
         credits = [t for t in window if t.kind == "credit"]
         total_credits = sum(t.amount for t in credits)
+        by_month: dict[str, float] = {}
+        for i in range(months, 0, -1):
+            by_month[months_before(today, i).isoformat()[:7]] = 0.0
+        for t in credits:
+            if t.date[:7] in by_month:
+                by_month[t.date[:7]] += t.amount
         return {
             "account_no": c.account_no,
             "from": start,
@@ -52,6 +66,7 @@ class CoreBanking:
             "months_with_credits": len({t.date[:7] for t in credits}),
             "average_monthly_credit": round(total_credits / months, 2),
             "largest_credit": max((t.amount for t in credits), default=0.0),
+            "monthly_credits": [{"month": m, "amount": round(a, 2)} for m, a in by_month.items()],
         }
 
     def loans(self, customer_id: str) -> dict:

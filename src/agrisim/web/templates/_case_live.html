@@ -6,7 +6,7 @@
   <header class="case-head">
     <div>
       <h1>{{ case.customer_name or case.customer_id }}</h1>
-      <p class="lead">Asked for {{ case.requested_amount | inr }} to grow {{ case.crop }} on {{ "%g" | format(case.acres) }} acres{% if case.district %} in {{ case.district }}{% endif %}.</p>
+      <p class="lead">{{ product_name }}: asked for {{ case.requested_amount | inr }}{% if case.crop %} to grow {{ case.crop }}{% endif %}{% if case.acres %} on {{ "%g" | format(case.acres) }} acres{% endif %}{% if case.district %} in {{ case.district }}{% endif %}.</p>
       <p class="meta"><span class="ident">{{ id }}</span>, opened {{ case.created_at | when }} by {{ case.created_by }}{% if case.persona %} <span class="pill">scripted applicant</span>{% endif %}</p>
     </div>
     <p class="tile {{ colour }} state">
@@ -84,6 +84,8 @@
         <p class="hint">A document from the applicant does not change the decision. Check it before you approve.</p>
       </section>
       {% endif %}
+
+      {% include "_uw_panels.html" %}
 
       {% if decision %}
       <section class="tile" aria-labelledby="decision-h">
@@ -181,8 +183,10 @@
           <dt>Interest</dt><dd>{{ offer.annual_rate_pct }}% a year</dd>
           <dt>Processing fee</dt><dd>{{ offer.processing_fee | inr }}</dd>
           <dt>Yearly cost, all in</dt><dd>{{ offer.apr_pct }}%</dd>
-          <dt>Repay by</dt><dd>{{ offer.due_date | day }}</dd>
+          <dt>{{ "Last payment" if offer.installment else "Repay by" }}</dt><dd>{{ offer.due_date | day }}</dd>
           <dt>How</dt><dd>{{ offer.repayment | capitalize }}</dd>
+          {% if offer.installment %}<dt>Instalment</dt><dd>{{ offer.installment | inr }} × {{ offer.installments }}, from {{ offer.first_due | day }}</dd>{% endif %}
+          {% if offer.total_interest is defined %}<dt>Total interest</dt><dd>{{ offer.total_interest | inr }}</dd>{% endif %}
           <dt>Cooling-off</dt><dd>{{ offer.cooling_off_days }} days</dd>
           {% if offer.security_required is defined %}<dt>Security</dt><dd>{{ "Needed: above the collateral-free limit" if offer.security_required else "Not needed" }}</dd>{% endif %}
           {% if state.loan %}
@@ -192,6 +196,17 @@
           <dt>Approved by</dt><dd>{{ state.review.officer if state.review else "The rules, with no person involved" }}</dd>
           {% endif %}
         </dl>
+        {% if offer.schedule and offer.schedule | length > 1 %}
+        <details>
+          <summary>Repayment schedule</summary>
+          <table class="dense">
+            <thead><tr><th>Due</th><th class="num">Payment</th><th class="num">Interest</th><th class="num">Left</th></tr></thead>
+            <tbody>
+            {% for row in offer.schedule %}<tr><td class="tab">{{ row.due | day }}</td><td class="num">{{ row.payment | inr }}</td><td class="num">{{ row.interest | inr }}</td><td class="num">{{ row.balance | inr }}</td></tr>{% endfor %}
+            </tbody>
+          </table>
+        </details>
+        {% endif %}
       </section>
       {% endif %}
 
@@ -199,12 +214,14 @@
       <section class="tile" aria-labelledby="limit-h">
         <h2 id="limit-h">Limit</h2>
         {% if limit_lines %}
-        <dl class="pairs sum">
-          {% for label, value in limit_lines %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
-        </dl>
+        <table class="dense limit-lines">
+          <tbody>
+          {% for label, value in limit_lines %}<tr{% if loop.last %} class="total"{% endif %}><td>{{ label }}</td><td class="num">{{ value }}</td></tr>{% endfor %}
+          </tbody>
+        </table>
         <p class="hint">Up to {{ decision.limit.collateral_free_cap | inr }} needs no security.</p>
         {% else %}
-        <p>No limit could be worked out, because land or crop data is missing.</p>
+        <p>No limit could be worked out from the data gathered.</p>
         {% endif %}
       </section>
       {% endif %}

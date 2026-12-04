@@ -1,30 +1,37 @@
 {% extends "base.html" %}
-{% block title %}Sign in | Crop Loan Desk{% endblock %}
+{% block title %}Sign in | Agri & SME Lending{% endblock %}
 {% block content %}
 <section class="signin">
   <div class="signin-text">
-    <h1>Watch a crop loan go from application to payout.</h1>
-    <p class="lead">A simulated bank: applications travel a fixed journey through KYC, bureau, land and crop records. Clean files go straight through. The rest wait for an underwriter, with the memo, the facts and the full audit trail beside the approve and reject buttons.</p>
-  </div>
-  <div class="tile signin-box">
+    <h1>Apply for a loan by chat. Decide it on the desk.</h1>
+    <p class="lead">A simulated bank with two sides. Applicants chat with an assistant that recommends a loan, collects their details and documents, and checks them with the bank's systems. Underwriters see what the assistant found, including the CIBIL report, the document checks and the tailored terms, and approve or reject.</p>
     {% if error %}<p class="problem" role="alert">{{ error }}</p>{% endif %}
-    {% if mode == "google" and google_ready %}
-      <h2>Sign in</h2>
-      <p>Use any Google account{% if domains %} from {{ domains | join(", ") }}{% endif %}. Your email is recorded against every case you approve or reject.</p>
-      <p><a class="btn wide" href="/auth/google">Continue with Google</a></p>
-    {% elif mode == "google" %}
-      <h2>Google sign-in is not set up yet</h2>
-      <p>This server is set to Google sign-in but has no Google client. Set <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code>, then restart.</p>
-    {% else %}
-      <h2>Demo sign-in</h2>
-      <p>No Google client is configured, so this server takes your word for who you are. The name you enter is recorded against every case you approve or reject.</p>
-      <form method="post" action="/auth/demo" class="stack">
-        <input type="hidden" name="csrf_token" value="{{ csrf }}">
-        <label for="name">Your name</label>
-        <input id="name" name="name" required minlength="2" maxlength="60" autocomplete="name" value="Demo Underwriter">
-        <button class="btn wide" type="submit">Sign in</button>
-      </form>
-    {% endif %}
+  </div>
+  <div class="doors">
+    {% for door in [
+        {"role": "applicant", "title": "I want a loan", "lead": "Chat with the assistant, upload your documents and follow your application.", "name": "Ramesh Patel", "button": "Start as an applicant"},
+        {"role": "underwriter", "title": "I work at the bank", "lead": "See the applications, the CIBIL checks and the documents, and decide.", "name": "Asha Rao", "button": "Sign in as an underwriter"}] %}
+    <div class="tile signin-box door{% if wanted == door.role %} chosen{% endif %}{% if door.role == 'underwriter' %} staff{% endif %}">
+      <h2>{{ door.title }}</h2>
+      <p>{{ door.lead }}</p>
+      {% if mode == "google" and google_ready %}
+        <p><a class="btn wide" href="/auth/google?role={{ door.role }}">Continue with Google</a></p>
+        {% if door.role == "underwriter" %}<p class="hint">{% if staff_listed %}Only accounts on the bank's underwriter list can sign in here.{% else %}Any Google account{% if domains %} from {{ domains | join(", ") }}{% endif %} can sign in here in this demo.{% endif %} Your email is recorded against every decision.</p>
+        {% else %}<p class="hint">Any Google account{% if domains %} from {{ domains | join(", ") }}{% endif %}.</p>{% endif %}
+      {% elif mode == "google" %}
+        <p>Google sign-in is not set up yet. Set <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code>, then restart.</p>
+      {% else %}
+        <form method="post" action="/auth/demo" class="stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <input type="hidden" name="role" value="{{ door.role }}">
+          <label for="name-{{ door.role }}">Your name</label>
+          <input id="name-{{ door.role }}" name="name" required minlength="2" maxlength="60" autocomplete="name" value="{{ door.name }}">
+          <button class="btn wide" type="submit">{{ door.button }}</button>
+        </form>
+        <p class="hint">Demo sign-in: no Google client is set up, so the name is taken on trust.</p>
+      {% endif %}
+    </div>
+    {% endfor %}
   </div>
 </section>
 {% endblock %}

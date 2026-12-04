@@ -20,6 +20,11 @@ CREATE TABLE IF NOT EXISTS cases (
     application      jsonb NOT NULL
 );
 
+-- Products other than the crop loan, and applications still being typed in the chat.
+ALTER TABLE cases ADD COLUMN IF NOT EXISTS product text;
+ALTER TABLE cases ALTER COLUMN customer_id DROP NOT NULL;
+ALTER TABLE cases ALTER COLUMN requested_amount DROP NOT NULL;
+
 CREATE TABLE IF NOT EXISTS consents (
     consent_id  text PRIMARY KEY,
     case_id     text NOT NULL,

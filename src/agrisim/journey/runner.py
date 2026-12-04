@@ -9,7 +9,14 @@ from typing import Any
 from langgraph.types import Command
 
 from agrisim.money import inr
-from agrisim.stores.base import NEEDS_DOCUMENTS, NEEDS_REVIEW, OFFER_MADE, RUNNING, Store
+from agrisim.stores.base import (
+    INTAKE,
+    NEEDS_DOCUMENTS,
+    NEEDS_REVIEW,
+    OFFER_MADE,
+    RUNNING,
+    Store,
+)
 
 log = logging.getLogger("agrisim.journey")
 
@@ -53,26 +60,73 @@ class CaseRunner:
             {
                 "case_id": case_id,
                 "created_by": created_by,
-                "customer_id": application["customer_id"],
+                "customer_id": application.get("customer_id"),
                 "customer_name": customer_name,
                 "district": district,
                 "persona": persona,
-                "crop": application["crop"],
-                "acres": float(application["acres"]),
+                "crop": application.get("crop"),
+                "acres": float(application["acres"]) if application.get("acres") else None,
+                "product": application.get("product", "crop-loan"),
                 "requested_amount": float(application["requested_amount"]),
                 "status": RUNNING,
                 "application": application,
             }
         )
+        who = (
+            f"customer {application['customer_id']}"
+            if application.get("customer_id")
+            else f"PAN {application.get('applicant', {}).get('pan', '?')}"
+        )
+        what = application.get("crop") or application.get("product", "a loan")
         await self.store.audit(
             case_id,
             "case.opened",
-            f"Application received: {inr(application['requested_amount'])} for "
-            f"{application['crop']}, customer {application['customer_id']}",
+            f"Application received: {inr(application['requested_amount'])} for {what}, {who}",
             actor=created_by,
             detail={"application": application, "persona": persona},
         )
         return case_id
+
+    async def open_draft(self, *, created_by: str, customer_name: str | None = None) -> str:
+        """Start an application that the applicant is still filling in by chat."""
+        case_id = "CASE-" + uuid.uuid4().hex[:8].upper()
+        await self.store.create_case(
+            {
+                "case_id": case_id,
+                "created_by": created_by,
+                "customer_name": customer_name,
+                "status": INTAKE,
+                "application": {"draft": {"answers": {}, "uploads": {}}},
+            }
+        )
+        await self.store.audit(
+            case_id, "chat.started", "The applicant started a chat", actor=created_by
+        )
+        return case_id
+
+    async def submit(self, case_id: str, application: dict, *, actor: str) -> None:
+        """Turn a finished chat into an application. `run` then takes it through the journey."""
+        if not await self.store.move_case(case_id, INTAKE, RUNNING):
+            raise ReviewError("This application has already been sent.")
+        who = application["applicant"]
+        await self.store.update_case(
+            case_id,
+            customer_name=who["name"],
+            district=who.get("district"),
+            crop=application.get("crop"),
+            acres=float(application["acres"]) if application.get("acres") else None,
+            requested_amount=float(application["requested_amount"]),
+            product=application["product"],
+            application=application,
+        )
+        await self.store.audit(
+            case_id,
+            "case.opened",
+            f"Application received by chat: {inr(application['requested_amount'])}, "
+            f"{application['product']}, PAN {who['pan']}",
+            actor=actor,
+            detail={"application": application, "persona": None},
+        )
 
     async def _drive(self, case_id: str, graph_input: Any) -> dict:
         """Run the graph until the case rests: finished, or waiting for a person."""

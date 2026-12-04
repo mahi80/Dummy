@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block title %}{{ case.customer_name or "Application" }}, by chat | Crop Loan Desk{% endblock %}
+{% block title %}{{ case.customer_name or "Application" }}, by chat | Agri &amp; SME Lending{% endblock %}
 {% block content %}
 <section class="chat">
-  <p class="back"><a href="/apply">Start another application</a></p>
+  {% if not read_only %}<p class="back"><a href="/apply">My applications</a></p>{% endif %}
   {% include "_chat_live.html" %}
+  {% if step != "intake" and not read_only %}
   <form class="ask" hx-post="/apply/{{ case.case_id }}/ask" hx-target="#chat-live" hx-swap="outerHTML" data-reset>
     <label for="question">Ask the assistant a question</label>
     <div class="search-row">
@@ -12,5 +13,6 @@
     </div>
     <p class="hint">Answers come from the bank's policy library, with the clause named. The assistant does not decide anything: the rules and the loan officer do.</p>
   </form>
+  {% endif %}
 </section>
 {% endblock %}

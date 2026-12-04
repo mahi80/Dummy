@@ -107,6 +107,8 @@ class PgStore:
         unknown = set(fields) - set(CASE_COLUMNS)
         if unknown:
             raise ValueError(f"not case columns: {sorted(unknown)}")
+        if "application" in fields:
+            fields["application"] = Jsonb(fields["application"])
         sets = ", ".join(f"{column} = %s" for column in fields)
         async with self.pool.connection() as conn:
             await conn.execute(

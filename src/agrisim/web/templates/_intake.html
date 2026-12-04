@@ -1,0 +1,86 @@
+{# The composer while the applicant is still answering the assistant's questions. #}
+{% set q = question %}
+{% set say = "/apply/" ~ id ~ "/say" %}
+<div class="tile sky composer intake stack" id="composer">
+  {% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
+
+  {% if q.key == "product" %}
+    {% if q.recommendations %}
+    <ul class="recs">
+      {% for rec in q.recommendations %}
+      <li class="rec{% if loop.first %} best{% endif %}">
+        <form hx-post="{{ say }}" hx-target="#chat-live" hx-swap="outerHTML">
+          <input type="hidden" name="text" value="{{ rec.product }}">
+          <input type="hidden" name="label" value="{{ rec.name }}">
+          <h3>{% if loop.first %}<span class="pill mint">Suggested</span> {% endif %}{{ rec.name }}</h3>
+          <p>{{ rec.tagline }}.</p>
+          {% if rec.why %}<p class="hint">Why: {{ rec.why }}.</p>{% endif %}
+          <button class="btn{% if not loop.first %} plain{% endif %}" type="submit">Choose this loan</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+  {% elif q.kind == "documents" %}
+    <h2>Your documents</h2>
+    <ul class="uploads">
+      {% for doc in q.documents %}
+      <li class="upload{% if doc.doc_id %} done{% endif %}">
+        <div>
+          <strong>{{ doc.label }}</strong>{% if doc.doc_id %} <span class="pill mint">Sent</span> <a href="/documents/{{ doc.doc_id }}" target="_blank" rel="noopener">view</a>{% endif %}
+          <p class="hint">{{ doc.hint }} No real one? <a href="/apply/{{ id }}/dummy/{{ doc.key }}.pdf" target="_blank" rel="noopener" download>Get a dummy copy</a> or <a href="/apply/{{ id }}/dummy/{{ doc.key }}.pdf?faulty=1" target="_blank" rel="noopener" download>one with a mistake</a>.</p>
+        </div>
+        <form class="upload-form" hx-post="/apply/{{ id }}/upload/{{ doc.key }}" hx-target="#chat-live" hx-swap="outerHTML" hx-encoding="multipart/form-data">
+          <label class="visually-hidden" for="file-{{ doc.key }}">{{ doc.label }}</label>
+          <input id="file-{{ doc.key }}" name="file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" required>
+          <button class="btn plain small" type="submit">{{ "Replace" if doc.doc_id else "Upload" }}</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="hint">PDF, PNG or JPEG, up to 5 MB each. The bank reads each PDF and compares it with what you told me.</p>
+    <form hx-post="{{ say }}" hx-target="#chat-live" hx-swap="outerHTML">
+      <input type="hidden" name="text" value="{{ "__done__" }}">
+      <button class="btn" type="submit">Continue</button>
+    </form>
+
+  {% elif q.kind == "consent" %}
+    <h2>Check and send</h2>
+    <dl class="pairs">
+      {% for label, value in summary %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
+    </dl>
+    <form hx-post="/apply/{{ id }}/submit" hx-target="#chat-live" hx-swap="outerHTML" class="stack">
+      <p>To check this application the bank will read:</p>
+      <ul>{% for c in q.consents %}<li>{{ consent_text.get(c, c) }}</li>{% endfor %}</ul>
+      <label class="check"><input type="checkbox" name="agree" value="1" required> I agree to the bank reading these records for this application, for 30 days.</label>
+      <button class="btn" type="submit">Send my application</button>
+    </form>
+
+  {% else %}
+    {% if q.kind == "choice" %}
+    <div class="quick" role="group" aria-label="Answers">
+      {% for value, label in q.options %}
+      <form hx-post="{{ say }}" hx-target="#chat-live" hx-swap="outerHTML">
+        <input type="hidden" name="text" value="{{ value }}">
+        <input type="hidden" name="label" value="{{ label }}">
+        <button class="chip" type="submit">{{ label }}</button>
+      </form>
+      {% endfor %}
+    </div>
+    {% endif %}
+  {% endif %}
+
+  {% if q.kind not in ("documents", "consent") %}
+  <form class="say" hx-post="{{ say }}" hx-target="#chat-live" hx-swap="outerHTML" data-reset>
+    <label class="visually-hidden" for="say-text">Your answer</label>
+    <div class="search-row">
+      <input id="say-text" name="text" autocomplete="off" maxlength="500" autofocus
+             {% if q.kind in ("amount", "number") %}inputmode="decimal"{% elif q.kind == "mobile" %}inputmode="tel"{% endif %}
+             placeholder="{{ q.placeholder or ("Or type your answer" if q.kind == "choice" else "Type your answer") }}">
+      <button class="btn" type="submit">Send</button>
+    </div>
+    <p class="hint">{% if q.hint %}{{ q.hint }} {% endif %}You can also ask a question, like "what interest will I pay?"</p>
+  </form>
+  {% endif %}
+</div>

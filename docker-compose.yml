@@ -166,6 +166,11 @@ services:
       AGRISIM_ALLOWED_DOMAINS: ${AGRISIM_ALLOWED_DOMAINS:-}
       AGRISIM_UNDERWRITERS: ${AGRISIM_UNDERWRITERS:-}
       AGRISIM_CONTACT_EMAIL: ${AGRISIM_CONTACT_EMAIL:-}
+      # The chat assistant's language model, optional. Without it the scripted chat runs.
+      # For example AGRISIM_LLM=anthropic:claude-sonnet-4-5 with ANTHROPIC_API_KEY set.
+      AGRISIM_LLM: ${AGRISIM_LLM:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       # How failed calls to the bank's systems are handled.
       AGRISIM_TOOL_TIMEOUT_S: ${AGRISIM_TOOL_TIMEOUT_S:-10}
       AGRISIM_TOOL_RETRIES: ${AGRISIM_TOOL_RETRIES:-2}

@@ -46,6 +46,10 @@ class Customer:
     account_no: str
     transactions: list[Txn] = field(default_factory=list)
     loans: list[BankLoan] = field(default_factory=list)
+    sector: str = "crop_farming"
+    # "seeded" customers come with the world; "onboarded" ones were opened by an application.
+    origin: str = "seeded"
+    profile: str | None = None  # the synthetic profile an onboarded customer was drawn from
 
 
 @dataclass

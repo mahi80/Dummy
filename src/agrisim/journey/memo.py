@@ -30,8 +30,10 @@ def template_memo(state: dict[str, Any], today: date) -> str:
     rule_set, limit, offer = decision["rule_set"], decision["limit"], decision["offer"]
     land, bureau = facts.get("land"), facts.get("bureau")
 
+    product = (rule_set.get("product") or app.get("product") or "crop-loan").replace("-", " ")
+    what = f"{app['crop']} {product}" if app.get("crop") else product
     lines = [
-        f"## Credit memo: {customer['name']}, {app['crop']} loan of {inr(app['requested_amount'])}",
+        f"## Credit memo: {customer['name']}, {what} of {inr(app['requested_amount'])}",
         f"Case {state['case_id']}. Prepared by the system on {today.isoformat()} for underwriter "
         f"review. Decided under rule set {rule_set['id']}.",
         "## Why this case needs you",
@@ -67,18 +69,32 @@ def template_memo(state: dict[str, Any], today: date) -> str:
         )
     else:
         land_line = "- Land record: not available."
-    lines.append(
-        "\n".join(
-            [
-                land_line,
-                f"- {app['crop'].capitalize()} sown this {app['season']} season: "
-                f"{_value(f['sown_acres'], ' acres')}; claimed {app['acres']} acres; verified "
-                f"{f['verified_acres']} acres. Source: crop-sown registry.",
-                f"- Scale of finance: {inr(f['scale_of_finance'])} an acre. "
-                "Source: reference data.",
-            ]
+    land_lines = [land_line]
+    if app.get("crop"):
+        land_lines += [
+            f"- {app['crop'].capitalize()} sown this {app.get('season', 'rabi')} season: "
+            f"{_value(f['sown_acres'], ' acres')}; claimed {app.get('acres')} acres; verified "
+            f"{f['verified_acres']} acres. Source: crop-sown registry.",
+            f"- Scale of finance: {inr(f['scale_of_finance'])} an acre. Source: reference data.",
+        ]
+    if app.get("asset_model"):
+        land_lines.append(
+            f"- Asset: {app['asset_model']}, declared price {inr(app.get('asset_price'))}; "
+            f"price on the quotation {inr(f.get('asset_price_verified'))}. "
+            "Source: application and dealer quotation."
         )
-    )
+    lines.append("\n".join(land_lines))
+
+    checks = (facts.get("documents") or {}).get("checks") or []
+    if checks:
+        lines.append("## Documents uploaded and checked")
+        lines.append(
+            "\n".join(
+                f"- {c['label']}: {c['result']}"
+                + "".join(f"; {x['label'].lower()}: {x['result']}" for x in c.get("checks", []))
+                for c in checks
+            )
+        )
 
     lines.append("## Credit and behaviour")
     if bureau and bureau.get("found"):
@@ -115,20 +131,21 @@ def template_memo(state: dict[str, Any], today: date) -> str:
 
     lines.append("## Limit and proposed terms")
     if limit:
-        terms = [
-            f"- Crop component {inr(limit['crop_component'])} "
-            f"({inr(limit['scale_of_finance'])} x {limit['verified_acres']} acres), plus "
-            f"{inr(limit['household_component'])} household and "
-            f"{inr(limit['maintenance_component'])} maintenance: eligible limit "
-            f"{inr(limit['eligible'])}.",
-            f"- Collateral-free up to {inr(limit['collateral_free_cap'])}.",
-        ]
+        terms = [f"- {line['label']}: {inr(line['amount'])}." for line in limit.get("lines", [])]
+        terms.append(f"- Collateral-free up to {inr(limit['collateral_free_cap'])}.")
     else:
-        terms = ["- No limit could be computed because land or crop data is missing."]
+        terms = ["- No limit could be computed from the data gathered."]
+    for choice in (state.get("tailoring") or {}).get("choices", []):
+        terms.append(f"- {choice['choice']}: {choice['why']} ({choice.get('policy_ref') or '-'})")
     if offer:
         terms.append(
             f"- Proposed: {inr(offer['amount'])} at {offer['annual_rate_pct']}% a year, "
-            f"{offer['repayment']}, due {offer['due_date']}."
+            f"{offer['repayment']}, last payment {offer['due_date']}"
+            + (
+                f", {offer['installments']} instalments of {inr(offer['installment'])}."
+                if offer.get("installment")
+                else "."
+            )
         )
     else:
         terms.append("- No terms are proposed. Set an amount if you approve.")

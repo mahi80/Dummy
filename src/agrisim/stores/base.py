@@ -19,13 +19,14 @@ GENESIS = "0" * 64
 RUNNING, NEEDS_REVIEW = "running", "needs_review"
 NEEDS_DOCUMENTS, OFFER_MADE = "needs_documents", "offer_made"  # the applicant's move
 DISBURSED, DECLINED = "disbursed", "declined"
+INTAKE = "intake"  # an applicant is still talking to the chat; nothing has been submitted
 RESTING = (NEEDS_REVIEW, NEEDS_DOCUMENTS, OFFER_MADE, DISBURSED, DECLINED, "consent_required",
            "offer_not_accepted", "unknown_customer", "failed")  # fmt: skip
 
 # What a case record carries (the journey's own state lives in the graph checkpoint).
 CASE_COLUMNS = (
     "case_id", "created_by", "customer_id", "customer_name", "district", "persona", "crop",
-    "acres", "requested_amount", "status", "lane", "amount", "application",
+    "acres", "requested_amount", "status", "lane", "amount", "application", "product",
 )  # fmt: skip
 
 

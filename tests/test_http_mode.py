@@ -87,7 +87,7 @@ def http_settings(settings, services):
 async def test_the_journey_runs_across_real_processes(http_settings):
     async with open_platform(http_settings) as platform:
         assert platform.world is None, "the synthetic world lives in the bus process"
-        assert len(platform.gateway.tools) == 12
+        assert len(platform.gateway.tools) == 13
         applications = await platform.sim.persona_applications()
 
         green = await platform.runner.open_case(applications["green"])

@@ -26,12 +26,15 @@ from markupsafe import Markup, escape
 from starlette.middleware.sessions import SessionMiddleware
 
 from agrisim.config import Settings
-from agrisim.documents import ensure_policy_library, search_policy
+from agrisim.documents import dummy, ensure_policy_library, search_policy
+from agrisim.documents.kinds import KINDS
+from agrisim.intake.flow import AGREE, DONE, GREETING, Intake
+from agrisim.intake.model import IntakeModel
 from agrisim.journey import paperwork
 from agrisim.journey.runner import ReviewError
 from agrisim.money import inr
 from agrisim.platform import Platform, open_platform
-from agrisim.stores.base import NEEDS_DOCUMENTS, NEEDS_REVIEW, OFFER_MADE, RUNNING
+from agrisim.stores.base import INTAKE, NEEDS_DOCUMENTS, NEEDS_REVIEW, OFFER_MADE, RUNNING
 from agrisim.web import auth, view
 from agrisim.world import make_application
 from agrisim.world.generator import BASE_SCALE_OF_FINANCE
@@ -41,7 +44,7 @@ log = logging.getLogger("agrisim.web")
 HERE = Path(__file__).parent
 CASE_ID = re.compile(r"CASE-[0-9A-F]{8}")
 CROPS = tuple(BASE_SCALE_OF_FINANCE)
-PRODUCT = "crop-loan"
+PRODUCT = "crop-loan"  # the product the desk's assisted form starts
 MEDIA_TYPES = {"pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg"}
 # Below this similarity a policy passage is not treated as an answer to a question.
 ANSWER_FLOOR = 0.18
@@ -116,6 +119,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         async with open_platform(settings) as platform:
             app.state.platform = platform
+            app.state.intake_model = IntakeModel.from_spec(settings.llm)
             await _recover_interrupted(platform)
             log.info(
                 "console ready: mode=%s sign-in=%s store=%s",
@@ -185,11 +189,14 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         cases = (context or {}).get("cases")
         if cases is None:
             cases = await platform_of(request).store.list_cases()
+        role = auth.role_of(user)
         base = {
             "user": user,
             "csrf": auth.csrf_token(request),
             "waiting_count": sum(1 for case in cases if case["status"] == NEEDS_REVIEW),
             "is_underwriter": auth.can_review(settings, user),
+            "role": role,
+            "chat_model": request.app.state.intake_model is not None,
             "settings": settings,
             "path": request.url.path,
         }
@@ -203,6 +210,14 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(auth.NotSignedIn)
     async def on_not_signed_in(request: Request, exc: auth.NotSignedIn):
         return auth.login_redirect(request)
+
+    @app.exception_handler(auth.WrongRole)
+    async def on_wrong_role(request: Request, exc: auth.WrongRole):
+        user = auth.current_user(request) or {}
+        home = "/apply" if auth.role_of(user) == auth.APPLICANT else "/"
+        if request.headers.get("HX-Request"):
+            return Response(status_code=200, headers={"HX-Redirect": home})
+        return RedirectResponse(home, status_code=303)
 
     @app.exception_handler(auth.BadRequestToken)
     async def on_bad_token(request: Request, exc: auth.BadRequestToken):
@@ -290,7 +305,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
 
     async def cases_with_stations(request: Request) -> list[dict]:
         store = platform_of(request).store
-        cases = await store.list_cases()
+        cases = [case for case in await store.list_cases() if case["status"] != INTAKE]
         for case in cases:
             if case["status"] in (RUNNING, "failed"):
                 # Only a moving or broken case needs its trail to place it on the line.
@@ -320,12 +335,15 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/")
     async def desk(request: Request):
-        auth.require_user(request)
+        user = auth.require_user(request)
+        if auth.role_of(user) == auth.APPLICANT:
+            return RedirectResponse("/apply", status_code=303)
+        auth.require_underwriter(request)
         return await render(request, "desk.html", await desk_context(request))
 
     @app.get("/partials/board")
     async def board_partial(request: Request):
-        auth.require_user(request)
+        auth.require_underwriter(request)
         cases = await cases_with_stations(request)
         context = {
             "cases": cases,
@@ -338,7 +356,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/partials/application")
     async def application_partial(request: Request, customer_id: str = ""):
         """Fill the form with a plausible ask for the chosen customer."""
-        auth.require_user(request)
+        auth.require_underwriter(request)
         form = {"customer_id": customer_id, "crop": "wheat", "acres": "", "requested_amount": ""}
         if re.fullmatch(r"CUST-\d{4}", customer_id):
             try:
@@ -365,7 +383,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/cases")
     async def create_case(request: Request):
-        auth.require_user(request)
+        auth.require_underwriter(request)
         await auth.check_csrf(request)
         platform = platform_of(request)
         form = await request.form()
@@ -394,7 +412,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/cases/batch")
     async def create_batch(request: Request):
         """Start all nine scripted applications at once."""
-        auth.require_user(request)
+        auth.require_underwriter(request)
         await auth.check_csrf(request)
         platform = platform_of(request)
         customers = await customers_or_none(request)
@@ -406,6 +424,13 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         return RedirectResponse("/", status_code=303)
 
     # --- one case ----------------------------------------------------------------
+
+    async def product_name(platform: Platform, product: str) -> str:
+        try:
+            rule_set = await platform.rules.active(product)
+        except Exception:
+            return product.replace("-", " ")
+        return (rule_set.get("offering") or {}).get("name") or product.replace("-", " ")
 
     async def case_context(request: Request, case_id: str, **extra: Any) -> dict:
         platform, user = platform_of(request), auth.require_user(request)
@@ -450,6 +475,11 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             "decision": decision,
             "facts": view.fact_groups(state),
             "limit_lines": view.limit_lines(limit),
+            "cibil": view.cibil(state),
+            "doc_checks": view.document_checks(state),
+            "tailoring": state.get("tailoring"),
+            "applicant": view.applicant_card(case, state),
+            "product_name": await product_name(platform, case.get("product") or PRODUCT),
             "documents": documents,
             "requests": state.get("requests") or [],
             "supplied": state.get("supplied") or {},
@@ -464,17 +494,17 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/cases/{case_id}")
     async def case_page(request: Request, case_id: str):
-        auth.require_user(request)
+        auth.require_underwriter(request)
         return await render(request, "case.html", await case_context(request, case_id))
 
     @app.get("/cases/{case_id}/live")
     async def case_live(request: Request, case_id: str):
-        auth.require_user(request)
+        auth.require_underwriter(request)
         return await render(request, "_case_live.html", await case_context(request, case_id))
 
     @app.post("/cases/{case_id}/review")
     async def review_case(request: Request, case_id: str):
-        user = auth.require_user(request)
+        user = auth.require_underwriter(request)
         await auth.check_csrf(request)
         platform = platform_of(request)
         form = await request.form()
@@ -504,7 +534,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/cases/{case_id}/retry")
     async def retry_case(request: Request, case_id: str):
-        auth.require_user(request)
+        auth.require_underwriter(request)
         await auth.check_csrf(request)
         platform = platform_of(request)
         if await platform.store.move_case(case_id_or_404(case_id), "failed", RUNNING):
@@ -514,7 +544,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/cases/{case_id}/audit.json")
     async def audit_export(request: Request, case_id: str):
         """The complete audit trail and the result of checking its hash chain."""
-        auth.require_user(request)
+        auth.require_underwriter(request)
         store = platform_of(request).store
         case = await store.get_case(case_id_or_404(case_id))
         if case is None:
@@ -540,9 +570,13 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/documents/{doc_id}")
     async def document(request: Request, doc_id: str):
-        auth.require_user(request)
+        user = auth.require_user(request)
         platform = platform_of(request)
         doc = await document_or_404(request, doc_id)
+        if auth.role_of(user) == auth.APPLICANT:
+            case = await platform.store.get_case(doc["case_id"]) if doc["case_id"] else None
+            if case is None or case["created_by"] != user["id"] or doc["kind"] == "credit_memo":
+                raise NotFound
         try:
             data = platform.files.read(doc["path"])
         except OSError:
@@ -572,7 +606,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/documents/{doc_id}/restore")
     async def restore_document(request: Request, doc_id: str):
         """Rebuild a generated PDF whose file has gone, from the case's saved state."""
-        user = auth.require_user(request)
+        user = auth.require_underwriter(request)
         await auth.check_csrf(request)
         platform = platform_of(request)
         doc = await document_or_404(request, doc_id)
@@ -591,29 +625,79 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         context = await case_context(request, doc["case_id"], problem=problem)
         return await render(request, "_case_live.html", context)
 
-    # --- the applicant's side: applying by chat ---------------------------------------------
+    # --- the applicant's side: the chat ----------------------------------------------------
+
+    async def own_case(request: Request, case_id: str, *, write: bool = False) -> dict:
+        """The case, if this person may see it: its applicant, or (read-only) an underwriter."""
+        user = auth.require_user(request)
+        case = await platform_of(request).store.get_case(case_id_or_404(case_id))
+        if case is None:
+            raise NotFound
+        if auth.role_of(user) == auth.APPLICANT:
+            if case["created_by"] != user["id"]:
+                raise NotFound
+        elif write:
+            raise auth.WrongRole
+        return case
+
+    async def intake_for(request: Request) -> Intake:
+        return Intake(await platform_of(request).rules.products(), request.app.state.intake_model)
+
+    async def bot_says(request: Request, case_id: str, text: str, *, phrase: bool = True) -> None:
+        model = request.app.state.intake_model
+        if phrase and model is not None:
+            text = await model.phrase(text)
+        await platform_of(request).store.audit(
+            case_id, "chat.bot", "The assistant said", actor="assistant", detail={"text": text}
+        )
+
+    async def applicant_says(request: Request, case_id: str, text: str, **detail: Any) -> None:
+        user = auth.require_user(request)
+        await platform_of(request).store.audit(
+            case_id, "chat.user", "The applicant said", actor=f"applicant:{user['id']}",
+            detail={"text": text, **detail},
+        )  # fmt: skip
+
+    def draft_of(case: dict) -> dict:
+        draft = (case.get("application") or {}).get("draft") or {}
+        draft.setdefault("answers", {})
+        draft.setdefault("uploads", {})
+        return draft
+
+    async def save_draft(request: Request, case_id: str, draft: dict) -> None:
+        await platform_of(request).store.update_case(case_id, application={"draft": draft})
+
+    async def history_of(request: Request, case_id: str) -> list[tuple[str, str]]:
+        trail = await platform_of(request).store.audit_trail(case_id)
+        return [
+            ("applicant" if r["kind"] == "chat.user" else "assistant", r["detail"].get("text", ""))
+            for r in trail
+            if r["kind"] in ("chat.user", "chat.bot")
+        ]
 
     async def chat_context(request: Request, case_id: str, **extra: Any) -> dict:
         platform = platform_of(request)
         store = platform.store
-        case = await store.get_case(case_id_or_404(case_id))
-        if case is None:
-            raise NotFound
+        user = auth.require_user(request)
+        case = await own_case(request, case_id)
         trail = await store.audit_trail(case_id)
         state = await platform.runner.state(case_id)
         documents = await store.list_documents(case_id=case_id)
         status = case["status"]
         waiting_on = state["waiting_on"]
-        return {
+        context: dict[str, Any] = {
             "case": case,
             "state": state,
             "thread": view.chat_thread(case, state, trail, documents),
-            "stations": view.stations(case, trail),
+            "stations": view.stations(case, trail) if status != INTAKE else [],
+            "read_only": auth.role_of(user) != auth.APPLICANT,
             # What the applicant can do now. A form shows only when the status and the
             # pause agree. If the two are read a moment apart and disagree, the page
             # says it is working and asks again, instead of coming to rest with no form.
             "step": (
-                "documents"
+                "intake"
+                if status == INTAKE
+                else "documents"
                 if status == NEEDS_DOCUMENTS and waiting_on == "documents"
                 else "offer"
                 if status == OFFER_MADE and waiting_on == "offer"
@@ -630,63 +714,225 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
                 (state.get("decision") or {}).get("features", {}).get("data_gaps")
             ),  # fmt: skip
             "offer": state.get("offer"),
-        } | extra
+            "product_name": await product_name(platform, case.get("product") or PRODUCT),
+            "kinds": KINDS,
+        }
+        if status == INTAKE:
+            intake = await intake_for(request)
+            draft = draft_of(case)
+            context["question"] = intake.question(draft)
+            context["summary"] = intake.summary(draft)
+        return context | extra
 
     @app.get("/apply")
-    async def apply_page(request: Request):
-        auth.require_user(request)
-        customers = await customers_or_none(request)
-        context = {
-            "bus_down": customers is None,
-            "customers": customers or [],
-            "crops": CROPS,
-            "form": {"customer_id": "", "crop": "wheat", "acres": "", "requested_amount": ""},
-        }
-        return await render(request, "apply.html", context)
+    async def apply_home(request: Request):
+        """The applicant's own applications, and the way to start one."""
+        user = auth.require_applicant(request)
+        mine = [c for c in await platform_of(request).store.list_cases()
+                if c["created_by"] == user["id"]]  # fmt: skip
+        names = {}
+        for case in mine:
+            if case.get("product") and case["product"] not in names:
+                names[case["product"]] = await product_name(platform_of(request), case["product"])
+        return await render(request, "apply.html", {"mine": mine, "names": names})
 
-    @app.post("/apply")
-    async def apply_start(request: Request):
-        auth.require_user(request)
+    @app.post("/apply/new")
+    async def apply_new(request: Request):
+        user = auth.require_applicant(request)
         await auth.check_csrf(request)
-        form = await request.form()
-        customers = await customers_or_none(request)
-        entered, application, problem = read_application(form, customers or [])
-        if customers is None:
-            problem = BUS_DOWN
-        elif not problem and not form.get("consent"):
-            problem = (
-                "The bank can only read your records if you agree to it. Tick the box to go on."
-            )
-        if problem or application is None:
-            context = {
-                "bus_down": customers is None,
-                "customers": customers or [],
-                "crops": CROPS,
-                "form": entered,
-                "problem": problem,
-            }
-            return await render(request, "apply.html", context, status=422)
-        # A live applicant: the journey will pause to ask them for papers and for their
-        # answer to the offer, instead of assuming either.
-        application |= {"interactive": True, "channel": "chat", "accepts_offer": None}
-        case_id = await start_case(request, application, None, customers)
+        case_id = await platform_of(request).runner.open_draft(
+            created_by=user["id"], customer_name=user["name"]
+        )
+        intake = await intake_for(request)
+        await bot_says(request, case_id, GREETING, phrase=False)
+        await bot_says(request, case_id, intake.question_text(draft_of({"application": {}})))
         return RedirectResponse(f"/apply/{case_id}", status_code=303)
 
     @app.get("/apply/{case_id}")
     async def apply_chat(request: Request, case_id: str):
-        auth.require_user(request)
         return await render(request, "chat.html", await chat_context(request, case_id))
 
     @app.get("/apply/{case_id}/live")
     async def apply_live(request: Request, case_id: str):
-        auth.require_user(request)
         return await render(request, "_chat_live.html", await chat_context(request, case_id))
+
+    async def answer_question(request: Request, case: dict, question: str) -> None:
+        """A question in the applicant's own words, answered from the policy library."""
+        platform = platform_of(request)
+        # Answer from this product's policy and the bank-wide notes, not another product's.
+        product = (
+            case.get("product")
+            or ((case.get("application") or {}).get("draft") or {})
+            .get("answers", {})
+            .get("product")
+            or PRODUCT
+        )
+        try:
+            own = ((await platform.rules.active(product)).get("offering") or {}).get("policy")
+        except Exception:
+            own = None
+        other = {"policy-crop-loan", "policy-farm-mechanisation"} - {own}
+        hits = await search_policy(platform.store, platform.embedder, question, 8)
+        hits = [hit for hit in hits if hit["doc_id"] not in other][:2]
+        hits = [hit for hit in hits if hit["score"] >= ANSWER_FLOOR]
+        if not hits:
+            text = ("I could not find that in the bank's policy, and I would rather not guess. "
+                    "Someone at your branch can answer it.")  # fmt: skip
+            sources: list[str] = []
+            drafted = None
+        else:
+            clauses = "\n".join(hit["content"] for hit in hits)
+            drafted = await platform.drafter.answer(question, clauses)
+            best = hits[0]
+            wording = best["content"].removeprefix(best["heading"] or "").strip()
+            text = drafted or f"The bank's policy says: {wording}"
+            sources = [f"{hit['heading']}, {hit['title']}, page {hit['page']}" for hit in hits]
+            text += f" (Source: {sources[0]}.)"
+        await platform.store.audit(
+            case["case_id"], "chat.answer", "Answered from the policy library", actor="assistant",
+            detail={"text": text, "sources": sources, "by_model": bool(drafted)},
+        )  # fmt: skip
+
+    @app.post("/apply/{case_id}/say")
+    async def apply_say(request: Request, case_id: str):
+        """One answer in the chat: a tapped option or typed text."""
+        await auth.check_csrf(request)
+        case = await own_case(request, case_id, write=True)
+        if case["status"] != INTAKE:
+            return await render(request, "_chat_live.html", await chat_context(request, case_id))
+        form = await request.form()
+        text = re.sub(r"\s+", " ", str(form.get("text") or "")).strip()[:500]
+        shown = str(form.get("label") or text)[:200]
+        problem = None
+        if text:
+            intake = await intake_for(request)
+            draft = draft_of(case)
+            history = await history_of(request, case_id)
+            if text not in (DONE, AGREE):
+                await applicant_says(request, case_id, shown)
+            result = await intake.handle(draft, text, history)
+            await save_draft(request, case_id, draft)
+            for line in result["said"]:
+                await bot_says(request, case_id, line, phrase=False)
+            if result["question"]:
+                await platform_of(request).store.audit(
+                    case_id, "chat.question", "The applicant asked a question",
+                    actor="applicant", detail={"text": text})  # fmt: skip
+                await answer_question(request, case, result["question"])
+            if result["problem"]:
+                problem = result["problem"]
+                await bot_says(request, case_id, problem, phrase=False)
+            elif intake.next_field(draft) is not None:
+                await bot_says(request, case_id, intake.question_text(draft))
+        return await render(request, "_chat_live.html", await chat_context(request, case_id))
+
+    @app.post("/apply/{case_id}/upload/{kind}")
+    async def apply_upload(request: Request, case_id: str, kind: str):
+        await auth.check_csrf(request)
+        case = await own_case(request, case_id, write=True)
+        if kind not in KINDS or case["status"] != INTAKE:
+            raise NotFound
+        platform = platform_of(request)
+        user = auth.require_user(request)
+        form = await request.form()
+        upload = form.get("file")
+        problem = None
+        try:
+            if upload is None or isinstance(upload, str) or not upload.filename:
+                raise ValueError("Choose a file first.")
+            data = await upload.read(paperwork.MAX_UPLOAD_BYTES + 1)
+            if len(data) > paperwork.MAX_UPLOAD_BYTES:
+                raise ValueError("The file is larger than 5 MB.")
+            if paperwork.sniff_upload(data) is None:
+                raise ValueError("Send a PDF, a PNG or a JPEG.")
+            wanted = {"key": kind, "label": KINDS[kind].label}
+            doc = await paperwork.store_upload(platform.store, platform.files, case_id, wanted,
+                                               data, actor=f"applicant:{user['id']}")  # fmt: skip
+            draft = draft_of(case)
+            draft["uploads"][kind] = doc["doc_id"]
+            await save_draft(request, case_id, draft)
+        except ValueError as exc:
+            problem = str(exc)
+        except OSError as exc:
+            problem = f"The file could not be saved ({exc}). Please try again."
+        context = await chat_context(request, case_id, problem=problem)
+        return await render(request, "_chat_live.html", context)
+
+    @app.get("/apply/{case_id}/dummy/{kind}.pdf")
+    async def apply_dummy(request: Request, case_id: str, kind: str, faulty: int = 0):
+        """A specimen document filled with what the applicant typed, for a demo."""
+        case = await own_case(request, case_id)
+        if kind not in KINDS:
+            raise NotFound
+        if case["status"] != INTAKE:
+            # Sent already: the application itself holds what was typed.
+            data = dummy.make(kind, case["application"] or {}, faulty=bool(faulty))
+            name = f"dummy-{kind.replace('_', '-')}{'-with-error' if faulty else ''}.pdf"
+            disposition = {"Content-Disposition": f'inline; filename="{name}"'}
+            return Response(data, media_type="application/pdf", headers=disposition)
+        draft = draft_of(case)
+        intake = await intake_for(request)
+        answers = draft["answers"]
+        application = {
+            "applicant": {k: answers.get(k) for k in ("name", "pan", "district")},
+            **{k: answers.get(k) for k in ("acres", "asset_price", "asset_model", "crop")},
+        }
+        if "product" in answers:
+            application = intake.application(draft | {"answers": {
+                **{"purpose": "", "mobile": "", "sector": "crop_farming", "amount": 0},
+                **answers}}) | application  # fmt: skip
+        data = dummy.make(kind, application, faulty=bool(faulty))
+        name = f"dummy-{kind.replace('_', '-')}{'-with-error' if faulty else ''}.pdf"
+        return Response(data, media_type="application/pdf",
+                        headers={"Content-Disposition": f'inline; filename="{name}"'})  # fmt: skip
+
+    @app.post("/apply/{case_id}/submit")
+    async def apply_submit(request: Request, case_id: str):
+        await auth.check_csrf(request)
+        case = await own_case(request, case_id, write=True)
+        platform = platform_of(request)
+        form = await request.form()
+        problem = None
+        if case["status"] == INTAKE:
+            intake = await intake_for(request)
+            draft = draft_of(case)
+            item = intake.next_field(draft)
+            if item is None or item.key != "consent":
+                problem = "Please answer the questions above first."
+            elif not form.get("agree"):
+                problem = ("The bank can only check your application if you agree to it reading "
+                           "these records. Tick the box to go on.")  # fmt: skip
+            else:
+                draft["answers"]["consent"] = True
+                application = intake.application(draft)
+                await applicant_says(request, case_id, "I agree. Please send my application.")
+                user = auth.require_user(request)
+                try:
+                    await platform.runner.submit(
+                        case_id, application, actor=f"applicant:{user['id']}"
+                    )
+                except ReviewError as exc:
+                    problem = str(exc)
+                else:
+                    first = application["applicant"]["name"].split()[0]
+                    await bot_says(
+                        request, case_id,
+                        f"Thank you, {first}. Your application {case_id} is in. I am now checking "
+                        "your KYC, your CIBIL report, your bank account and the documents you "
+                        "sent. Please wait here: it takes a few seconds. If a loan officer needs "
+                        "to look at it, I will tell you, and you can come back to this page "
+                        "later.",
+                        phrase=False,
+                    )  # fmt: skip
+                    spawn(platform.runner.run(case_id))
+        context = await chat_context(request, case_id, problem=problem)
+        return await render(request, "_chat_live.html", context)
 
     @app.post("/apply/{case_id}/documents")
     async def apply_documents(request: Request, case_id: str):
         """The applicant answers a document request: files, "I do not have it", or "read again"."""
-        auth.require_user(request)
         await auth.check_csrf(request)
+        await own_case(request, case_id, write=True)
         platform = platform_of(request)
         state = await platform.runner.state(case_id_or_404(case_id))
         requests = state.get("requests") or []
@@ -729,8 +975,8 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/apply/{case_id}/offer")
     async def apply_offer(request: Request, case_id: str):
-        auth.require_user(request)
         await auth.check_csrf(request)
+        await own_case(request, case_id, write=True)
         platform = platform_of(request)
         form = await request.form()
         problem = None
@@ -746,8 +992,8 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/apply/{case_id}/retry")
     async def apply_retry(request: Request, case_id: str):
-        auth.require_user(request)
         await auth.check_csrf(request)
+        await own_case(request, case_id, write=True)
         platform = platform_of(request)
         if await platform.store.move_case(case_id_or_404(case_id), "failed", RUNNING):
             spawn(platform.runner.retry(case_id))
@@ -756,49 +1002,23 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/apply/{case_id}/ask")
     async def apply_ask(request: Request, case_id: str):
         """A question in the applicant's own words, answered from the policy library."""
-        auth.require_user(request)
         await auth.check_csrf(request)
-        platform = platform_of(request)
-        store = platform.store
-        case = await store.get_case(case_id_or_404(case_id))
-        if case is None:
-            raise NotFound
-        question = re.sub(r"\s+", " ", str((await request.form()).get("question") or "")).strip()[
-            :300
-        ]
+        case = await own_case(request, case_id, write=True)
+        form = await request.form()
+        question = re.sub(r"\s+", " ", str(form.get("question") or "")).strip()[:300]
         if len(question) >= 3:
-            customer = f"customer:{case['customer_id']}"
-            await store.audit(case_id, "chat.question", "The applicant asked a question",
-                              actor=customer, detail={"text": question})  # fmt: skip
-            hits = await search_policy(store, platform.embedder, question, 2)
-            hits = [hit for hit in hits if hit["score"] >= ANSWER_FLOOR]
-            if not hits:
-                text, sources = (
-                    (
-                        "I could not find that in the bank's policy, and I would rather not guess. "
-                        "Someone at your branch can answer it."
-                    ),
-                    [],
-                )
-            else:
-                clauses = "\n".join(hit["content"] for hit in hits)
-                drafted = await platform.drafter.answer(question, clauses)
-                best = hits[0]
-                wording = best["content"].removeprefix(best["heading"] or "").strip()
-                text = drafted or f"The bank's policy says: {wording}"
-                sources = [f"{hit['heading']}, {hit['title']}, page {hit['page']}" for hit in hits]
-                text += f" (Source: {sources[0]}.)"
-            await store.audit(case_id, "chat.answer", "Answered from the policy library",
-                              actor="assistant",
-                              detail={"text": text, "sources": sources,
-                                      "by_model": bool(hits) and bool(drafted)})  # fmt: skip
+            await platform_of(request).store.audit(
+                case_id, "chat.question", "The applicant asked a question",
+                actor=f"customer:{case['customer_id']}", detail={"text": question},
+            )  # fmt: skip
+            await answer_question(request, case, question)
         return await render(request, "_chat_live.html", await chat_context(request, case_id))
 
     # --- queue, rules, policy, systems ----------------------------------------------
 
     @app.get("/queue")
     async def queue(request: Request):
-        auth.require_user(request)
+        auth.require_underwriter(request)
         platform = platform_of(request)
         cases = await platform.store.list_cases()
         waiting = sorted(
@@ -813,12 +1033,17 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         return await render(request, "queue.html", {"cases": cases, "rows": rows})
 
     @app.get("/rules")
-    async def rules(request: Request):
-        auth.require_user(request)
+    async def rules(request: Request, product: str = PRODUCT):
+        auth.require_underwriter(request)
         platform = platform_of(request)
+        catalogue = await platform.rules.products()
+        if product not in {rs["product"] for rs in catalogue}:
+            product = PRODUCT
         context = {
-            "rule_set": await platform.rules.active(PRODUCT),
-            "versions": await platform.rules.versions(PRODUCT),
+            "catalogue": catalogue,
+            "product": product,
+            "rule_set": await platform.rules.active(product),
+            "versions": await platform.rules.versions(product),
             "source": await platform.rules.ping(),
             "from_mongo": bool(settings.mongo_url),
         }
@@ -833,7 +1058,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/policy")
     async def policy(request: Request, q: str = ""):
-        auth.require_user(request)
+        auth.require_underwriter(request)
         platform = platform_of(request)
         context = {
             "q": q.strip()[:200],
@@ -847,7 +1072,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/policy/search")
     async def policy_search(request: Request, q: str = ""):
-        auth.require_user(request)
+        auth.require_underwriter(request)
         context = {"q": q.strip()[:200], "hits": await policy_hits(request, q)}
         return await render(request, "_policy_hits.html", context)
 
@@ -877,13 +1102,13 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/systems")
     async def systems(request: Request):
-        auth.require_user(request)
+        auth.require_underwriter(request)
         return await render(request, "systems.html", await systems_context(request))
 
     @app.post("/systems/faults")
     async def set_fault(request: Request):
         """Slow down or break one bus service, or all of them, to see how cases cope."""
-        auth.require_user(request)
+        auth.require_underwriter(request)
         await auth.check_csrf(request)
         platform = platform_of(request)
         form = await request.form()

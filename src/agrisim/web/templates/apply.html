@@ -1,33 +1,47 @@
 {% extends "base.html" %}
-{% block title %}Apply by chat | Crop Loan Desk{% endblock %}
+{% block title %}My applications | Agri &amp; SME Lending{% endblock %}
 {% block content %}
-<section class="chat">
-  <h1>Apply by chat</h1>
-  <p class="lead">This is the applicant's side. You play a farmer applying for a crop loan. The assistant reads the records, asks for any paper that is missing, and comes back with an answer.</p>
-
-  <ol class="thread" aria-label="Conversation">
-    <li class="msg from-bot"><p>Namaste. I can take your crop loan application here. Tell me who you are and what you need, and I will check your records with the bank, the credit bureau and the land office.</p></li>
-  </ol>
-
-  {% if bus_down %}
-  <p class="tile rose notice">The bank's systems are not answering right now, so I cannot start an application. Please try again in a little while.</p>
-  {% else %}
-  <form method="post" action="/apply" class="tile composer stack">
+<section class="narrow">
+  <h1>Hello, {{ user.name.split()[0] }}.</h1>
+  <p class="lead">Apply for a loan by chatting with the bank's assistant. It suggests the loan that fits what you need, asks for your details and documents, checks them with the bank's systems and tells you here what happens next.</p>
+  <form method="post" action="/apply/new">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
-    {% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
-    <div class="field">
-      <label for="customer_id">I am</label>
-      <select id="customer_id" name="customer_id" required
-              hx-get="/partials/application" hx-target="#app-fields" hx-swap="outerHTML" hx-trigger="change">
-        <option value="">Choose who you are</option>
-        {% for c in customers %}<option value="{{ c.customer_id }}"{% if form.customer_id == c.customer_id %} selected{% endif %}>{{ c.name }}, {{ c.district }}{% if c.persona %} (scripted){% endif %}</option>{% endfor %}
-      </select>
-      <p class="hint">Every name here is a synthetic customer of the simulated bank.</p>
-    </div>
-    {% include "_application_fields.html" %}
-    <label class="check"><input type="checkbox" name="consent" value="1" required> I agree to the bank reading my KYC, credit bureau, land and crop records for this application</label>
-    <button class="btn" type="submit">Send my application</button>
+    <button class="btn" type="submit">Start a new application</button>
   </form>
+
+  <h2>Your applications</h2>
+  {% if mine %}
+  <ul class="my-apps">
+    {% for case in mine %}
+    <li class="tile">
+      <a href="/apply/{{ case.case_id }}">{{ names.get(case.product, "Application not sent yet") if case.product else "Application not sent yet" }}</a>
+      <span>{% if case.requested_amount %}{{ case.requested_amount | inr }}{% endif %}</span>
+      <span class="pill">{{ status_text(case) }}</span>
+      <span class="hint">{{ case.case_id }}, started {{ case.created_at | when }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>None yet. Start one above: it takes about five minutes.</p>
   {% endif %}
+
+  <details class="tile demo-pans">
+    <summary>Demo PANs: pick an outcome</summary>
+    <p>Everything here is simulated. A PAN from this list pins the profile the bank's systems will return. Any other valid PAN draws a realistic profile of its own, the same one every time.</p>
+    <table class="dense">
+      <thead><tr><th>PAN</th><th>What the checks will find</th></tr></thead>
+      <tbody>
+        <tr><td class="ident">AAAPA1111A</td><td>Excellent: CIBIL 790, long relationship, clean record</td></tr>
+        <tr><td class="ident">BBBPB2222B</td><td>Good: CIBIL 745, regular account</td></tr>
+        <tr><td class="ident">CCCPC3333C</td><td>Borderline: CIBIL 668, late payments: goes to an underwriter</td></tr>
+        <tr><td class="ident">DDDPD4444D</td><td>New to credit: no CIBIL history</td></tr>
+        <tr><td class="ident">EEEPE5555E</td><td>Land recorded in a relative's name</td></tr>
+        <tr><td class="ident">FFFPF6666F</td><td>No central KYC record: asks for an ID proof</td></tr>
+        <tr><td class="ident">GGGPG7777G</td><td>Declined: CIBIL 548 with a loan written off</td></tr>
+        <tr><td class="ident">HHHPH8888H</td><td>Declined: on the negative list</td></tr>
+        <tr><td class="ident">JJJPJ9999J</td><td>Steady monthly income: monthly instalments</td></tr>
+      </tbody>
+    </table>
+  </details>
 </section>
 {% endblock %}
