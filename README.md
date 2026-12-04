@@ -38,6 +38,33 @@ Udyam checks, and the underwriter's desk. The script is in
 [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md), and the file itself is
 [docs/walkthrough.mp4](docs/walkthrough.mp4?raw=true).*
 
+## The brief, and what answers it
+
+The brief: a bank wants new SME lending across sectors, with a strong focus on
+agriculture. It wants AI to pre-approve loans, manage risk and create personalised
+products for each sector, using internal and external data under proper controls,
+with KYC and loan approval as close to straight through as possible, on a
+greenfield platform that connects to the bank's systems and outside sources.
+
+| The brief asks for | What this build does | Where |
+|---|---|---|
+| New SME lending across sectors | Six products for five sectors: crop farming, dairy and poultry, registered SMEs, micro businesses and shops. The chat asks the sector and the purpose, then recommends the product that fits and says why. | `rules/*.json` (`offering`), `intake/catalogue.py` |
+| A focus on agriculture | Crop loan sized by scale of finance on acres verified in the land and crop records; tractor loan with instalments after harvest; dairy and poultry limits per animal, checked against the milk society passbook. | `rules/engine.py`, `sot/land_records.py`, `journey/tailor.py` |
+| AI that pre-approves loans | A LangGraph journey gathers the data, checks the documents, tailors and decides. A clean file gets an offer and a Key Fact Statement within seconds, with no person. The decision itself is made by the rule engine; language models only talk to the applicant and draft the memo. | `journey/graph.py`, `rules/engine.py` |
+| Managing risk | Scorecard, hard stops and referral rules per product; CIBIL-style bureau report with 24 months of payment history; conduct of existing loans; GST turnover checked against what was declared; document checks; a missing source becomes a named gap that sends the file to a person, never a guess. | `rules/*.json`, `rules/features.py`, `documents/kinds.py` |
+| Personalised products for each sector | Each product has its own questions, documents, limit method and repayment options. Repayments are fitted to the borrower's cash flow: half-yearly after harvest, monthly for steady income, a cash credit limit for a shop with steady sales. Other products that fit are listed. | `journey/tailor.py`, `rules/engine.py` |
+| Internal data sources | Core banking (accounts, monthly inflows, customer onboarding) and the loan system (existing loans, booking, payout). | `sot/core_banking.py`, `sot/loan_system.py` |
+| External data sources | Central KYC and watchlists, credit bureau, land and crop records, scale of finance, GST network and Udyam registry. | `sot/` |
+| Controls and regulation | Consent per purpose before any data is read; Key Fact Statement and cooling-off before booking; human review of every referral; agents are refused the tools that write; every step and tool call in a hash-chained audit log; each reason cites its policy clause. Shaped on Indian digital-lending practice, simplified. | `journey/gateway.py`, `stores/`, `documents/policy_texts.py` |
+| Straight-through KYC | PAN onboarding, central KYC lookup, name match, watchlist screening and periodic-update checks run automatically; uploaded PAN and Aadhaar are read and matched. Only exceptions go to a person. | `journey/graph.py` (`onboard`, `kyc`), `documents/kinds.py` |
+| Straight-through loan approval | Green lane: offer, acceptance, booking and payout with no person. Amber goes to the underwriter desk with the memo, the evidence and the reasons; decline gives reasons and offers a review. | `journey/graph.py`, `web/` |
+| A greenfield platform | A stack of its own: FastAPI and HTMX console, LangGraph journey, PostgreSQL with pgvector, MongoDB for rules, files for PDFs, all in Docker Compose. | `docker-compose.yml` |
+| Connecting to the bank and outside sources | The journey reaches every system through MCP servers, and they reach it only through an enterprise service bus with a catalogue, an access list per caller and consent headers. Replacing a simulated system with a real adapter behind the bus changes nothing above it. | `mcp_servers/`, `esb/app.py` |
+
+Not covered yet: real bank and bureau integrations, a credit model trained on
+data (the scorecard is a plain points table), account aggregator consent, and
+loan monitoring after disbursal.
+
 ## Architecture
 
 ```mermaid
