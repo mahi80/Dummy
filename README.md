@@ -38,10 +38,12 @@ servers**, and the MCP servers reach the bank only through a simulated
 **enterprise service bus** with simulated **systems of truth** behind it. Every
 customer, loan, score and policy here is synthetic.
 
-https://github.com/user-attachments/assets/a1a4629d-5a50-4282-951c-376756307b4b
+https://github.com/user-attachments/assets/96e71ec7-929e-42d2-a1a7-06ebdac27e70
 
-*A three-minute narrated walkthrough of the Next.js app, with sound: the chat, the six products, GST and
-Udyam checks, and the underwriter's desk. The script is in
+*A three-minute narrated walkthrough, with sound: the demo kit, an application started by
+voice in Hindi with Saathi, personal details before any loan is suggested, the guardrails
+refusing a joke and an SQL injection, a PAN card that does not match, the offer, and the
+underwriter's desk with Saathi reading out a case. The script is in
 [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md), and the file itself is
 [docs/walkthrough.mp4](docs/walkthrough.mp4?raw=true).*
 
