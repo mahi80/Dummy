@@ -325,3 +325,19 @@ The next case is decided under `crop-loan:2`, and its audit record says so.
 | Email | The Key Fact Statement at the offer and the sanction letter at payout, as PDF attachments, to the email the applicant gave (or their Google address) | SMTP, for example Gmail with an app password |
 | Agent controls | Read-only tools for agents, consent per data type, checked model output, hash-chained audit: the *Agent controls* page in the app and [docs/AGENT_CONTROLS.md](AGENT_CONTROLS.md) | Gateway, bus access list, PostgreSQL triggers |
 
+## What this is not
+
+- Not a real bank integration. The bus, the systems behind it, the customers and the policy documents are made up for the simulation.
+- Not a credit model. The scorecard is a plain points table chosen to make the lanes easy to see.
+- Not legal or regulatory advice. The controls follow the shape of Indian digital-lending practice (consent, Key Fact Statement, cooling-off, human review), simplified.
+- The default embedder is a hashing embedder, so policy search needs no model and no key. `AGRISIM_EMBEDDINGS` swaps in a real one.
+
+## Credits
+
+The app uses [Next.js](https://nextjs.org), [Tailwind CSS](https://tailwindcss.com),
+[shadcn/ui](https://ui.shadcn.com) patterns on [Radix UI](https://www.radix-ui.com),
+[Lucide](https://lucide.dev) icons, and the Bricolage Grotesque and Figtree typefaces
+(SIL Open Font License) through Fontsource. The classic console vendors
+[htmx](https://htmx.org) (0BSD) and the [Anek Latin](https://github.com/EkType/Anek)
+typeface by Ek Type (SIL Open Font License) under `src/agrisim/web/static`, with
+their licences beside them.
