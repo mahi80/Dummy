@@ -7,6 +7,10 @@
 #
 #   docker compose up --build        then open http://localhost:8000
 #
+# Only the two databases, for running the code itself outside Docker:
+#
+#   docker compose up -d --wait postgres mongo
+#
 # Ports are published on 127.0.0.1 only (set AGRISIM_BIND=0.0.0.0 to change that).
 # The passwords below are for a local simulation and nothing else.
 #
@@ -33,6 +37,7 @@ x-probe: &probe
   start_period: 10s
 
 services:
+  # PostgreSQL 17 with the pgvector extension: the database and the vector store.
   postgres:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
@@ -48,8 +53,10 @@ services:
       <<: *probe
       test: ["CMD-SHELL", "pg_isready -U agrisim -d agrisim"]
 
+  # MongoDB Community Server 8.0 (the free Community Edition): the rule sets.
+  # It needs a processor with AVX, which any recent PC has.
   mongo:
-    image: mongo:8
+    image: mongo:8.0
     restart: unless-stopped
     volumes:
       - mongodata:/data/db
@@ -57,6 +64,7 @@ services:
       - "${AGRISIM_BIND:-127.0.0.1}:27020:27017"
     healthcheck:
       <<: *probe
+      timeout: 10s
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
 
   # The simulated enterprise service bus, with the synthetic systems of truth behind it.

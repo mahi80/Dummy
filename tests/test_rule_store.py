@@ -1,8 +1,16 @@
-"""Rule sets live in MongoDB. These tests use mongomock, an in-process stand-in for the server."""
+"""Rule sets live in MongoDB.
+
+Every test here runs twice: against mongomock, an in-process stand-in that needs no
+setup, and against a real MongoDB server when AGRISIM_TEST_MONGO_URL names one
+(`make test-db` starts one in Docker). The real run works in a database of its own
+and drops it afterwards.
+"""
 
 from __future__ import annotations
 
 import copy
+import os
+import uuid
 
 import mongomock
 import pytest
@@ -15,9 +23,31 @@ from agrisim.stores.rules import NoActiveRuleSet
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture
-def mongo_rules() -> MongoRuleStore:
-    return MongoRuleStore(mongomock.MongoClient(), "agrisim_test")
+@pytest.fixture(params=["stand-in", "server"])
+def mongo_rules(request):
+    if request.param == "stand-in":
+        yield MongoRuleStore(mongomock.MongoClient(), "agrisim_test")
+        return
+
+    url = os.environ.get("AGRISIM_TEST_MONGO_URL")
+    if not url:
+        pytest.skip("set AGRISIM_TEST_MONGO_URL to run the rule-store tests on a MongoDB server")
+    from pymongo import MongoClient
+
+    client = MongoClient(url, serverSelectionTimeoutMS=3000)
+    database = f"agrisim_test_{uuid.uuid4().hex[:10]}"
+    try:
+        yield MongoRuleStore(client, database)
+    finally:
+        client.drop_database(database)
+        client.close()
+
+
+async def test_the_store_says_which_server_and_collection_it_reads(mongo_rules):
+    await mongo_rules.seed()
+    said = await mongo_rules.ping()
+    assert said.startswith("MongoDB ") and "rule sets in collection" in said
+    assert said.endswith(".rule_sets")
 
 
 async def test_seeding_inserts_the_bundled_rules_once(mongo_rules):

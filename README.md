@@ -61,7 +61,15 @@ the reasons behind the main design choices.
 
 ## Run it
 
-### With Docker (Linux, macOS, Windows with WSL)
+Three ways to run it. Each ends at <http://localhost:8000>.
+
+| Way | Databases | Everything else | Start it with |
+|---|---|---|---|
+| Everything in Docker | PostgreSQL 17 with pgvector and MongoDB Community 8.0, in containers | Seven more containers | `docker compose up --build` |
+| Databases in Docker | The same two containers | Python processes on your machine | `make local` |
+| No Docker | In memory, gone when it stops | Python processes on your machine | `agrisim stack` |
+
+### Everything in Docker (Linux, macOS, Windows with WSL)
 
 ```bash
 git clone https://github.com/mahi80/agriSimulation.git
@@ -70,33 +78,78 @@ docker compose up --build
 ```
 
 Open <http://localhost:8000>. That starts nine containers: PostgreSQL with
-pgvector, MongoDB, the service bus, five MCP servers and the console.
+pgvector, MongoDB Community Server, the service bus, five MCP servers and the
+console. The first start downloads the two database images and builds the
+application image, so allow it a few minutes.
 
 | Address | What |
 |---|---|
 | <http://localhost:8000> | Console |
 | <http://localhost:8080/catalogue> | Service bus catalogue |
 | `localhost:54320` | PostgreSQL (user, password and database: `agrisim`) |
-| `localhost:27020` | MongoDB |
+| `localhost:27020` | MongoDB (database `agrisim`, no password) |
 
 `docker compose down` stops it. `docker compose down --volumes` also deletes the data.
 
+### Databases in Docker, code on your machine
+
+PostgreSQL and MongoDB run in their containers and keep the data. The bus, the MCP
+servers and the console run as ordinary Python processes, which is the quicker
+loop when you are changing code. Needs Python 3.11 or newer.
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"   # once
+docker compose up -d --wait postgres mongo                   # the two databases
+.venv/bin/agrisim init --docker-db                           # check that both answer
+.venv/bin/agrisim stack --docker-db                          # http://localhost:8000
+```
+
+`make local` runs the second and fourth lines. `--docker-db` points the code at
+the two containers. It is short for:
+
+```bash
+export AGRISIM_DATABASE_URL=postgresql://agrisim:agrisim@127.0.0.1:54320/agrisim
+export AGRISIM_MONGO_URL=mongodb://127.0.0.1:27020
+```
+
+If the full Docker stack is running, stop it first with `docker compose down`:
+both want ports 8000 and 8080. To look inside the databases:
+
+```bash
+docker compose exec mongo mongosh agrisim --quiet --eval 'db.rule_sets.find({}, {title: 1, version: 1, status: 1})'
+docker compose exec postgres psql -U agrisim -c 'select status, count(*) from cases group by status'
+```
+
 ### On WSL Ubuntu
 
-It is a plain Linux stack, so both ways of running it work inside WSL 2, and you
-open `http://localhost:8000` from your Windows browser.
+It is a plain Linux stack, so all three ways work inside WSL 2, and you open
+`http://localhost:8000` from your Windows browser.
 
-- Clone inside the Linux file system (`~/agriSimulation`), not under `/mnt/c`. It is much faster.
-- Docker: either turn on WSL integration for your distro in Docker Desktop, or
-  install Docker Engine inside Ubuntu and start it with `sudo service docker start`.
-- If Windows cannot reach `localhost:8000`, publish on all interfaces and use the
-  WSL address instead: `AGRISIM_BIND=0.0.0.0 docker compose up`, then
-  `hostname -I` inside WSL gives the address.
-- No Docker? Use the next section. It needs only Python.
+1. Get Docker, one of two ways. Either install Docker Desktop on Windows and turn
+   on WSL integration for your Ubuntu under *Settings, Resources, WSL integration*.
+   Or install Docker Engine inside Ubuntu, following
+   [Docker's instructions for Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
+   or with its install script:
+
+   ```bash
+   curl -fsSL https://get.docker.com | sudo sh
+   sudo usermod -aG docker $USER     # then close the terminal and open it again
+   sudo service docker start         # if `docker ps` cannot reach Docker
+   ```
+
+2. Clone inside the Linux file system (`~/agriSimulation`), not under `/mnt/c`. It
+   is much faster.
+3. Run `docker compose up --build`, or the databases-in-Docker way above.
+
+If Windows cannot reach `localhost:8000`, publish on all interfaces and use the WSL
+address instead: `AGRISIM_BIND=0.0.0.0 docker compose up`, then `hostname -I`
+inside WSL gives the address. MongoDB needs a processor with AVX. Any recent PC
+has it, but some virtual machines hide it, and then the `mongo` container stops
+at once with an "illegal instruction" message.
 
 ### Without Docker
 
-Needs Python 3.11 or newer. Ubuntu 24.04 has it.
+Needs only Python 3.11 or newer. Ubuntu 24.04 has it.
 
 ```bash
 sudo apt install -y python3-venv      # once, on Ubuntu
@@ -114,16 +167,8 @@ Ubuntu 22.04 ships Python 3.10, which is too old. There, install
 `agrisim stack` starts the bus and the five MCP servers as separate local
 processes and the console in front of them, on <http://localhost:8000>. Ctrl-C
 stops all of it. `agrisim web` is the same console with everything in one process.
-
-Both use in-memory stores unless you point them at databases:
-
-```bash
-export AGRISIM_DATABASE_URL=postgresql://agrisim:agrisim@localhost:54320/agrisim
-export AGRISIM_MONGO_URL=mongodb://localhost:27020
-```
-
-Those addresses are the ones `docker compose up postgres mongo` publishes, if you
-want the databases in Docker and the code on your machine.
+Without `--docker-db` or the two addresses above, both keep everything in memory
+and read the rules from the files shipped with the code.
 
 ## A five-minute tour
 
@@ -337,18 +382,21 @@ src/agrisim/
   stores/        PostgreSQL, MongoDB, files, in-memory stand-ins
   documents/     PDFs, policy texts, chunking, embeddings
   web/           console: routes, sign-in, templates, styles
-tests/           164 tests
+tests/           180 tests
 ```
 
 ## Tests
 
 ```bash
-make test                                   # everything that needs no database
-AGRISIM_TEST_DATABASE_URL=postgresql://agrisim:agrisim@localhost:54320/agrisim make test
+make test        # everything that needs no database server
+make test-db     # all of it: starts the two database containers and tests on them
 make lint
 ```
 
-The PostgreSQL tests work in a schema of their own and drop it afterwards.
+`make test-db` is short for setting `AGRISIM_TEST_DATABASE_URL` and
+`AGRISIM_TEST_MONGO_URL` to the two containers. The PostgreSQL tests work in a
+schema of their own and the MongoDB tests in a database of their own, and both
+are dropped afterwards. Without a server, the MongoDB tests run on a stand-in.
 
 ## What this is not
 

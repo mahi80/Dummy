@@ -36,6 +36,22 @@ def _allowed_hosts() -> list[str] | None:
     return [name for name in names if name] or None
 
 
+# Where `docker compose up -d --wait postgres mongo` publishes the two databases on
+# this machine. A test holds these against docker-compose.yml.
+DOCKER_DATABASE_URL = "postgresql://agrisim:agrisim@127.0.0.1:54320/agrisim"
+DOCKER_MONGO_URL = "mongodb://127.0.0.1:27020"
+
+
+def _use_docker_databases(args: argparse.Namespace, environ=os.environ) -> None:
+    """With --docker-db, keep the stores in the PostgreSQL and MongoDB containers.
+
+    An address already set in the environment wins.
+    """
+    if getattr(args, "docker_db", False):
+        environ.setdefault("AGRISIM_DATABASE_URL", DOCKER_DATABASE_URL)
+        environ.setdefault("AGRISIM_MONGO_URL", DOCKER_MONGO_URL)
+
+
 # --- demo -------------------------------------------------------------------------
 
 
@@ -127,6 +143,7 @@ async def _init(settings: Settings) -> int:
 
 
 def cmd_init(args: argparse.Namespace) -> int:
+    _use_docker_databases(args)
     return asyncio.run(_init(Settings.from_env()))
 
 
@@ -142,6 +159,7 @@ def cmd_web(args: argparse.Namespace) -> int:
 
     from agrisim.web import create_web_app
 
+    _use_docker_databases(args)
     app = create_web_app(Settings.from_env())
     uvicorn.run(app, host=_host(args), port=_port(args, DEFAULT_WEB_PORT), log_level="info")
     return 0
@@ -199,7 +217,8 @@ def cmd_stack(args: argparse.Namespace) -> int:
 
     Starts the service bus and the five MCP servers as separate processes on
     127.0.0.1, then runs the console in front of them. Stores follow the usual
-    settings: in-memory unless AGRISIM_DATABASE_URL and AGRISIM_MONGO_URL are set.
+    settings: in-memory unless AGRISIM_DATABASE_URL and AGRISIM_MONGO_URL are set,
+    which --docker-db does for the two database containers.
     """
     import logging
     import subprocess
@@ -211,6 +230,7 @@ def cmd_stack(args: argparse.Namespace) -> int:
     from agrisim.web import create_web_app
 
     _keep_local_calls_off_any_proxy()
+    _use_docker_databases(args)
     local = DEFAULT_HOST
     esb_url = f"http://{local}:{DEFAULT_ESB_PORT}"
     env = os.environ | {"AGRISIM_HOST": local, "AGRISIM_ESB_URL": esb_url}
@@ -264,6 +284,15 @@ def _listen(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--port", type=int, help="port to bind")
 
 
+def _databases(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--docker-db",
+        action="store_true",
+        help="keep the data in the PostgreSQL and MongoDB containers that "
+        "`docker compose up -d --wait postgres mongo` starts",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agrisim", description="Simulated AI-led crop lending platform."
@@ -285,16 +314,19 @@ def build_parser() -> argparse.ArgumentParser:
     demo.set_defaults(run=cmd_demo)
 
     init = commands.add_parser("init", help="set up the stores and report what is ready")
+    _databases(init)
     init.set_defaults(run=cmd_init)
 
     web = commands.add_parser("web", help="run the web console")
     _listen(web)
+    _databases(web)
     web.set_defaults(run=cmd_web)
 
     stack = commands.add_parser(
         "stack", help="run the bus, the MCP servers and the console as local processes"
     )
     _listen(stack)
+    _databases(stack)
     stack.set_defaults(run=cmd_stack)
 
     serve = commands.add_parser("serve", help="run one simulated back-end service")
@@ -323,7 +355,15 @@ def main(argv: list[str] | None = None) -> int:
         if not from_a_driver and not isinstance(exc, ConnectionError | TimeoutError):
             raise
         reason = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+        # pymongo appends its settings and a description of every server it tried.
+        reason = reason.split(" (configured timeouts", 1)[0].split(", Topology Description", 1)[0]
         print(f"agrisim: {reason}", file=sys.stderr)
+        if getattr(args, "docker_db", False):
+            print(
+                "Are the two database containers up? Start them with:\n"
+                "  docker compose up -d --wait postgres mongo",
+                file=sys.stderr,
+            )
         return 1
 
 
