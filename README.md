@@ -13,9 +13,16 @@ small businesses, with two sides in one app:
 
 Every customer, loan, score and policy here is synthetic.
 
-**Live demo:** <https://agrisim-6wwb.onrender.com> (sign in with any Google account; the
-free plan sleeps when idle, so the first visit takes about a minute). The
-[demo kit](https://agrisim-6wwb.onrender.com/demo) has sample applicants and their documents.
+**Live demo:** <https://agrisim-6wwb.onrender.com> (the free plan sleeps when idle, so the
+first visit takes about a minute).
+
+| Side | Sign in with |
+|---|---|
+| Applicant (*I want a loan*) | Any Google account |
+| Underwriter (*I work at the bank*) | **dummy@gmail.com**; only accounts on the bank's underwriter list are let in |
+
+The [demo kit](https://agrisim-6wwb.onrender.com/demo) has sample applicants, every answer
+the chat asks for, and their documents.
 
 https://github.com/user-attachments/assets/96e71ec7-929e-42d2-a1a7-06ebdac27e70
 
