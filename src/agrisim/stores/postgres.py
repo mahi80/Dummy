@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from importlib import resources
 from typing import Any
@@ -36,9 +37,16 @@ def _plain(row: dict | None) -> dict | None:
 class PgStore:
     backend = "postgresql"
 
-    def __init__(self, database_url: str, *, embedding_dim: int = EMBEDDING_DIM) -> None:
+    def __init__(
+        self, database_url: str, *, embedding_dim: int = EMBEDDING_DIM, schema: str | None = None
+    ) -> None:
         self.embedding_dim = embedding_dim
         self._url = database_url
+        # A schema of its own lets the simulation share a database with other apps.
+        if schema and not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", schema):
+            raise ValueError(f"not a usable schema name: {schema!r}")
+        self.schema = schema
+        extra = {"options": f"-c search_path={schema},public"} if schema else {}
         # These connection settings are also what LangGraph's Postgres checkpointer
         # needs, so the journey can share this pool.
         self.pool = AsyncConnectionPool(
@@ -46,13 +54,15 @@ class PgStore:
             min_size=1,
             max_size=8,
             open=False,
-            kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+            kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row, **extra},
         )
 
     async def setup(self) -> None:
         # One plain connection first. It reports a wrong password or database name at
         # once, where the pool would only say that it timed out.
-        probe = await psycopg.AsyncConnection.connect(self._url, connect_timeout=5)
+        probe = await psycopg.AsyncConnection.connect(self._url, connect_timeout=5, autocommit=True)
+        if self.schema:
+            await probe.execute(f'CREATE SCHEMA IF NOT EXISTS "{self.schema}"')
         await probe.close()
         await self.pool.open()
         schema = resources.files("agrisim.stores").joinpath("schema.sql").read_text("utf-8")

@@ -4,7 +4,10 @@
 #   agrisim      the Next.js app people use (web-next/)
 #   agrisim-api  the console and its JSON API, with the service bus and the MCP
 #                servers in the same process (AGRISIM_MODE=inprocess)
-#   agrisim-db   PostgreSQL with pgvector
+#
+# Render allows one free PostgreSQL per workspace. This one shares the workspace's
+# existing free database (agentcollab-db) and keeps every table in a schema of its
+# own, "agrisim", so neither app touches the other's tables.
 #
 # The rule sets are read from the files shipped with the code (Render has no managed
 # MongoDB; set AGRISIM_MONGO_URL on agrisim-api to use MongoDB Atlas instead).
@@ -45,8 +48,10 @@ services:
       # PostgreSQL with pgvector: cases, audit log, journey checkpoints, policy index.
       - key: AGRISIM_DATABASE_URL
         fromDatabase:
-          name: agrisim-db
+          name: agentcollab-db
           property: connectionString
+      - key: AGRISIM_DATABASE_SCHEMA
+        value: agrisim
       # People reach the console through the app, so Google returns them to the app.
       - key: AGRISIM_PUBLIC_URL
         value: https://agrisim.onrender.com
@@ -68,10 +73,3 @@ services:
     # (their records and checksums stay in PostgreSQL, and generated ones can be
     # recreated from the case page).
 
-databases:
-  - name: agrisim-db
-    databaseName: agrisim
-    user: agrisim
-    plan: free
-    region: singapore
-    postgresMajorVersion: "17"

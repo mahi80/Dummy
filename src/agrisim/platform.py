@@ -106,7 +106,9 @@ async def open_platform(
             from agrisim.stores.postgres import PgStore
 
             embedder = await open_embedder(settings.embeddings)
-            store: Store = PgStore(settings.database_url, embedding_dim=embedder.dim)
+            store: Store = PgStore(
+                settings.database_url, embedding_dim=embedder.dim, schema=settings.database_schema
+            )
             await _patiently("PostgreSQL", store.setup)
             checkpointer = AsyncPostgresSaver(store.pool)
             await checkpointer.setup()

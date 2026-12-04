@@ -70,6 +70,7 @@ class Settings:
 
     # Stores. Unset means the in-memory store and the bundled rule files.
     database_url: str | None = None  # PostgreSQL with pgvector
+    database_schema: str | None = None  # a schema of its own in a shared database
     mongo_url: str | None = None  # MongoDB, for rule sets
     mongo_db: str = "agrisim"
 
@@ -121,6 +122,7 @@ class Settings:
             tool_retries=int(env.get("AGRISIM_TOOL_RETRIES", cls.tool_retries)),
             tool_backoff_s=float(env.get("AGRISIM_TOOL_BACKOFF_S", cls.tool_backoff_s)),
             database_url=_env("AGRISIM_DATABASE_URL", "DATABASE_URL"),
+            database_schema=_env("AGRISIM_DATABASE_SCHEMA"),
             mongo_url=_env("AGRISIM_MONGO_URL", "MONGO_URL"),
             mongo_db=env.get("AGRISIM_MONGO_DB", cls.mongo_db),
             llm=_env("AGRISIM_LLM"),

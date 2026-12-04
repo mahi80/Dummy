@@ -484,8 +484,10 @@ Nothing here needs a language model or an API key. Two settings add one:
 ## Deploy on Render
 
 `render.yaml` puts it all on Render's free plan: the Next.js app (`agrisim`), the
-console and its API with the bus and MCP servers in one process (`agrisim-api`),
-and PostgreSQL with pgvector (`agrisim-db`). On Render, choose *New > Blueprint*
+console and its API with the bus and MCP servers in one process (`agrisim-api`).
+Render allows one free PostgreSQL per workspace, so the API uses an existing one
+(named in `render.yaml`) with its tables in a schema of their own,
+`AGRISIM_DATABASE_SCHEMA=agrisim`. On Render, choose *New > Blueprint*
 and pick this repository.
 
 | You are asked for | Give |
