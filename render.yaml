@@ -1,0 +1,60 @@
+# Render blueprint: https://render.com/docs/blueprint-spec
+#
+# One web service and one managed PostgreSQL database. The service bus and the
+# MCP servers run inside the web process here (AGRISIM_MODE=inprocess); the
+# split-out topology is what docker-compose.yml runs.
+#
+# Render has no managed MongoDB, so the rule sets come from a MongoDB you supply
+# (MongoDB Atlas has a free tier). Values marked "sync: false" are asked for when
+# the blueprint is first created and are never stored in this file.
+
+services:
+  - type: web
+    name: agrisim
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    region: singapore
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      - key: AGRISIM_MODE
+        value: inprocess
+      - key: AGRISIM_BUS_LATENCY_MS
+        value: "250"
+      # PostgreSQL with pgvector: cases, audit log, journey checkpoints, policy index.
+      - key: AGRISIM_DATABASE_URL
+        fromDatabase:
+          name: agrisim-db
+          property: connectionString
+      # MongoDB connection string for the rule sets, e.g. from MongoDB Atlas.
+      - key: AGRISIM_MONGO_URL
+        sync: false
+      # Google sign-in. "google" means there is no demo sign-in on a public site.
+      - key: AGRISIM_AUTH
+        value: google
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: AGRISIM_SESSION_SECRET
+        generateValue: true
+      # Optional: comma-separated emails that may approve or reject. Empty means
+      # every signed-in Google user may.
+      - key: AGRISIM_UNDERWRITERS
+        sync: false
+    # The free plan has no persistent disk, so PDFs are lost on restart or redeploy
+    # (their records and checksums stay in PostgreSQL). On a paid plan, keep them:
+    # disk:
+    #   name: agrisim-files
+    #   mountPath: /data
+    #   sizeGB: 1
+
+databases:
+  - name: agrisim-db
+    databaseName: agrisim
+    user: agrisim
+    plan: free
+    region: singapore
+    postgresMajorVersion: "17"

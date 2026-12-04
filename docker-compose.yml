@@ -1,0 +1,191 @@
+# The whole simulation on one machine:
+#
+#   browser -> web console (LangGraph journey + tool gateway)
+#                 -> five MCP servers -> service bus -> simulated systems of truth
+#              PostgreSQL + pgvector (cases, audit log, checkpoints, policy index)
+#              MongoDB (rule sets)          files volume (PDFs)
+#
+#   docker compose up --build        then open http://localhost:8000
+#
+# Ports are published on 127.0.0.1 only (set AGRISIM_BIND=0.0.0.0 to change that).
+# The passwords below are for a local simulation and nothing else.
+#
+#   console     http://localhost:8000
+#   service bus http://localhost:8080/catalogue
+#   PostgreSQL  localhost:54320   (user, password and database: agrisim)
+#   MongoDB     localhost:27020
+
+name: agrisim
+
+x-app: &app
+  build: .
+  image: agrisim:local
+  restart: unless-stopped
+
+# If Docker injects proxy settings into containers, calls between these services
+# must still go direct.
+x-direct: &direct "esb,postgres,mongo,mcp-customer-kyc,mcp-core-banking,mcp-loan-system,mcp-credit-data,mcp-agri-data,localhost,127.0.0.1"
+
+x-probe: &probe
+  interval: 5s
+  timeout: 4s
+  retries: 12
+  start_period: 10s
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: agrisim
+      POSTGRES_PASSWORD: agrisim
+      POSTGRES_DB: agrisim
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "${AGRISIM_BIND:-127.0.0.1}:54320:5432"
+    healthcheck:
+      <<: *probe
+      test: ["CMD-SHELL", "pg_isready -U agrisim -d agrisim"]
+
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    volumes:
+      - mongodata:/data/db
+    ports:
+      - "${AGRISIM_BIND:-127.0.0.1}:27020:27017"
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+
+  # The simulated enterprise service bus, with the synthetic systems of truth behind it.
+  esb:
+    <<: *app
+    command: ["agrisim", "serve", "esb"]
+    environment:
+      AGRISIM_BUS_LATENCY_MS: ${AGRISIM_BUS_LATENCY_MS:-300}
+    volumes:
+      - busdata:/data
+    ports:
+      - "${AGRISIM_BIND:-127.0.0.1}:8080:8080"
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+
+  # One MCP server per family of bus services. Each answers only to its own name.
+  mcp-customer-kyc:
+    <<: *app
+    command: ["agrisim", "serve", "mcp", "customer-kyc"]
+    environment: &mcp-env
+      AGRISIM_ESB_URL: http://esb:8080
+      AGRISIM_ALLOWED_HOSTS: mcp-customer-kyc
+      NO_PROXY: *direct
+      no_proxy: *direct
+    depends_on: &needs-esb
+      esb:
+        condition: service_healthy
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9101/health', timeout=3)"]
+
+  mcp-core-banking:
+    <<: *app
+    command: ["agrisim", "serve", "mcp", "core-banking"]
+    environment:
+      <<: *mcp-env
+      AGRISIM_ALLOWED_HOSTS: mcp-core-banking
+    depends_on: *needs-esb
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9102/health', timeout=3)"]
+
+  mcp-loan-system:
+    <<: *app
+    command: ["agrisim", "serve", "mcp", "loan-system"]
+    environment:
+      <<: *mcp-env
+      AGRISIM_ALLOWED_HOSTS: mcp-loan-system
+    depends_on: *needs-esb
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9103/health', timeout=3)"]
+
+  mcp-credit-data:
+    <<: *app
+    command: ["agrisim", "serve", "mcp", "credit-data"]
+    environment:
+      <<: *mcp-env
+      AGRISIM_ALLOWED_HOSTS: mcp-credit-data
+    depends_on: *needs-esb
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9104/health', timeout=3)"]
+
+  mcp-agri-data:
+    <<: *app
+    command: ["agrisim", "serve", "mcp", "agri-data"]
+    environment:
+      <<: *mcp-env
+      AGRISIM_ALLOWED_HOSTS: mcp-agri-data
+    depends_on: *needs-esb
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9105/health', timeout=3)"]
+
+  # The console: the LangGraph journey, the tool gateway and the HTMX pages.
+  web:
+    <<: *app
+    command: ["agrisim", "web"]
+    environment:
+      AGRISIM_MODE: http
+      NO_PROXY: *direct
+      no_proxy: *direct
+      AGRISIM_ESB_URL: http://esb:8080
+      AGRISIM_MCP_URL_CUSTOMER_KYC: http://mcp-customer-kyc:9101/mcp
+      AGRISIM_MCP_URL_CORE_BANKING: http://mcp-core-banking:9102/mcp
+      AGRISIM_MCP_URL_LOAN_SYSTEM: http://mcp-loan-system:9103/mcp
+      AGRISIM_MCP_URL_CREDIT_DATA: http://mcp-credit-data:9104/mcp
+      AGRISIM_MCP_URL_AGRI_DATA: http://mcp-agri-data:9105/mcp
+      AGRISIM_DATABASE_URL: postgresql://agrisim:agrisim@postgres:5432/agrisim
+      AGRISIM_MONGO_URL: mongodb://mongo:27017
+      AGRISIM_PUBLIC_URL: ${AGRISIM_PUBLIC_URL:-http://localhost:8000}
+      # Sign-in. Leave the Google values empty for the demo sign-in.
+      AGRISIM_AUTH: ${AGRISIM_AUTH:-auto}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      AGRISIM_SESSION_SECRET: ${AGRISIM_SESSION_SECRET:-}
+      AGRISIM_ALLOWED_DOMAINS: ${AGRISIM_ALLOWED_DOMAINS:-}
+      AGRISIM_UNDERWRITERS: ${AGRISIM_UNDERWRITERS:-}
+      # How failed calls to the bank's systems are handled.
+      AGRISIM_TOOL_TIMEOUT_S: ${AGRISIM_TOOL_TIMEOUT_S:-10}
+      AGRISIM_TOOL_RETRIES: ${AGRISIM_TOOL_RETRIES:-2}
+      AGRISIM_TOOL_BACKOFF_S: ${AGRISIM_TOOL_BACKOFF_S:-0.3}
+    volumes:
+      - files:/data
+    ports:
+      - "${AGRISIM_BIND:-127.0.0.1}:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      mcp-customer-kyc:
+        condition: service_healthy
+      mcp-core-banking:
+        condition: service_healthy
+      mcp-loan-system:
+        condition: service_healthy
+      mcp-credit-data:
+        condition: service_healthy
+      mcp-agri-data:
+        condition: service_healthy
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+
+volumes:
+  pgdata:
+  mongodata:
+  busdata:
+  files:
