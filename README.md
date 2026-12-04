@@ -483,20 +483,29 @@ Nothing here needs a language model or an API key. Two settings add one:
 
 ## Deploy on Render
 
-`render.yaml` describes one web service and one managed PostgreSQL. On Render,
-choose *New > Blueprint* and pick this repository.
+`render.yaml` puts it all on Render's free plan: the Next.js app (`agrisim`), the
+console and its API with the bus and MCP servers in one process (`agrisim-api`),
+and PostgreSQL with pgvector (`agrisim-db`). On Render, choose *New > Blueprint*
+and pick this repository.
 
 | You are asked for | Give |
 |---|---|
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The OAuth client from the section above |
-| `AGRISIM_MONGO_URL` | A MongoDB connection string. Render has no managed MongoDB; MongoDB Atlas has a free tier. |
-| `AGRISIM_UNDERWRITERS` | Optional list of emails |
+| `AGRISIM_UNDERWRITERS` | The emails that may sign in as underwriters, comma-separated. Any Google account may apply. |
+| `AGRISIM_CONTACT_EMAIL` | Optional, shown on the privacy page |
+
+In the Google client, add `https://agrisim.onrender.com/auth/callback` as a
+redirect URI, and publish the consent screen (*Audience > Publish app*) so any
+Google account can sign in, not only test users. If Render gives a service another
+address, change `AGRISIM_PUBLIC_URL` on `agrisim-api` and `AGRISIM_API_URL` on
+`agrisim` to match, and redeploy the app.
 
 Things to know about the free plan:
 
-- The bus and MCP servers run inside the web process there. The split-out topology is what Docker runs.
-- There is no persistent disk, so PDFs are lost on restart. Their records stay, and generated ones can be recreated from the case page. A paid plan can attach the disk that is commented out in `render.yaml`.
-- The free PostgreSQL expires after 30 days, and the service sleeps when idle.
+- Services sleep when idle; the first visit after a quiet spell takes about a minute.
+- The rule sets come from the files shipped with the code. Set `AGRISIM_MONGO_URL` on `agrisim-api` (MongoDB Atlas has a free tier) to keep them in MongoDB.
+- There is no persistent disk, so PDFs are lost on restart. Their records stay, and generated ones can be recreated from the case page.
+- The free PostgreSQL expires after 30 days.
 - The simulated bank lives in memory, so loans booked before a restart are gone from it while the cases remain.
 
 ## Project layout

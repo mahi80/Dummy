@@ -1,16 +1,35 @@
 # Render blueprint: https://render.com/docs/blueprint-spec
 #
-# One web service and one managed PostgreSQL database. The service bus and the
-# MCP servers run inside the web process here (AGRISIM_MODE=inprocess); the
-# split-out topology is what docker-compose.yml runs.
+# Everything on Render's free plan:
+#   agrisim      the Next.js app people use (web-next/)
+#   agrisim-api  the console and its JSON API, with the service bus and the MCP
+#                servers in the same process (AGRISIM_MODE=inprocess)
+#   agrisim-db   PostgreSQL with pgvector
 #
-# Render has no managed MongoDB, so the rule sets come from a MongoDB you supply
-# (MongoDB Atlas has a free tier). Values marked "sync: false" are asked for when
-# the blueprint is first created and are never stored in this file.
+# The rule sets are read from the files shipped with the code (Render has no managed
+# MongoDB; set AGRISIM_MONGO_URL on agrisim-api to use MongoDB Atlas instead).
+# Values marked "sync: false" are asked for when the blueprint is first created
+# and are never stored in this file. Free services sleep when idle, so the first
+# visit after a quiet spell takes about a minute.
 
 services:
   - type: web
     name: agrisim
+    runtime: docker
+    dockerContext: ./web-next
+    dockerfilePath: ./web-next/Dockerfile
+    plan: free
+    region: singapore
+    healthCheckPath: /login
+    autoDeployTrigger: commit
+    envVars:
+      # Where the app sends /api, /auth and /documents. It is read when the app is
+      # built: if Render gives agrisim-api another address, change it here and redeploy.
+      - key: AGRISIM_API_URL
+        value: https://agrisim-api.onrender.com
+
+  - type: web
+    name: agrisim-api
     runtime: docker
     dockerfilePath: ./Dockerfile
     dockerContext: .
@@ -28,10 +47,10 @@ services:
         fromDatabase:
           name: agrisim-db
           property: connectionString
-      # MongoDB connection string for the rule sets, e.g. from MongoDB Atlas.
-      - key: AGRISIM_MONGO_URL
-        sync: false
-      # Google sign-in. "google" means there is no demo sign-in on a public site.
+      # People reach the console through the app, so Google returns them to the app.
+      - key: AGRISIM_PUBLIC_URL
+        value: https://agrisim.onrender.com
+      # Google sign-in only: no demo sign-in on a public site.
       - key: AGRISIM_AUTH
         value: google
       - key: GOOGLE_CLIENT_ID
@@ -40,19 +59,14 @@ services:
         sync: false
       - key: AGRISIM_SESSION_SECRET
         generateValue: true
-      # Optional: comma-separated emails that may approve or reject. Empty means
-      # every signed-in Google user may.
+      # Who may sign in as an underwriter. Any Google account may apply for a loan.
       - key: AGRISIM_UNDERWRITERS
         sync: false
-      # Optional: an address shown on the public privacy page.
       - key: AGRISIM_CONTACT_EMAIL
         sync: false
     # The free plan has no persistent disk, so PDFs are lost on restart or redeploy
-    # (their records and checksums stay in PostgreSQL). On a paid plan, keep them:
-    # disk:
-    #   name: agrisim-files
-    #   mountPath: /data
-    #   sizeGB: 1
+    # (their records and checksums stay in PostgreSQL, and generated ones can be
+    # recreated from the case page).
 
 databases:
   - name: agrisim-db
