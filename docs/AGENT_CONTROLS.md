@@ -17,7 +17,7 @@ There are three kinds of actor. Only one of them can move money.
 | Applicant | A signed-in person | No tools | Accepts or declines an offer | `web/app.py` (`apply_offer`) |
 
 No language model approves, declines, prices or books a loan. A model's only jobs
-are optional ones: reading answers out of free text in the chat, wording the
+are optional ones: reading uploaded documents, reading answers out of free text in the chat, wording the
 assistant's messages, answering policy questions, and adding a narrative to the
 credit memo. Each is checked (section 3), and each falls back to plain scripted
 text if the model is missing, slow, failing or caught adding facts.
@@ -74,6 +74,7 @@ check and a scripted fallback.
 | Where a model is used | What it may do | The check | If the check fails | Code |
 |---|---|---|---|---|
 | Chat: reading answers out of free text | Propose values for fields still to fill | Only listed field keys are kept; each value goes through the same validator as a typed answer (amount ranges, PAN format, allowed choices) | The value is dropped and the question is asked again | `intake/model.py`, `intake/flow.py` |
+| Reading uploaded documents | Return the fields a document should show (name, PAN, GSTIN, turnover, ...) as JSON | Labels are read first; the model only fills fields they missed, and a value is kept only if it appears in the document's own text. Each check records what the model found and what was ignored | The check uses the labels alone; a document with nothing readable goes to a person to check by eye | `journey/memo.py` `read_document`, `documents/kinds.py` `grounded` |
 | Chat: wording the next message | Rephrase the scripted message | `unsupported_numbers`: any number not in the scripted text rejects the rewrite; the prompt forbids new facts, promises and "approved" | The scripted text is sent | `intake/model.py` |
 | Policy answers to applicants | Answer from retrieved policy clauses only | Only this product's policy and the shared notes are searched; a similarity floor applies; any number not in the clauses rejects the answer | The clause itself is quoted, or "I would rather not guess" | `web/app.py` `answer_question`, `journey/memo.py` `answer` |
 | Credit memo narrative | A short summary above the template memo | Any number not in the case's facts rejects it | The template memo, where every figure names its source system | `journey/memo.py` |

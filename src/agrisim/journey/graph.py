@@ -381,12 +381,19 @@ def build_graph(deps: Deps, checkpointer: Any):
                     text = "\n".join(pdf_pages(deps.files.read(doc["path"])))
                 except Exception:
                     text = None
-            result = kinds.check(kind, text, app, tolerance) | {"doc_id": doc_id}
+            extracted = None
+            if text and deps.memo.has_model:
+                spec = kinds.KINDS[kind]
+                extracted = await deps.memo.read_document(spec.label, spec.fields, text)
+            result = kinds.check(kind, text, app, tolerance, extracted) | {"doc_id": doc_id}
             checks.append(result)
             by_kind[kind] = result
         failed = [c["label"] for c in checks if c["result"] == "failed"]
         unread = [c["label"] for c in checks if c["result"] == "unreadable"]
+        by_model = sum(1 for c in checks if c.get("model_fields"))
         summary = f"{len(checks)} document(s) checked"
+        if by_model:
+            summary += f" ({by_model} read with help from the language model)"
         if failed:
             summary += "; not matching: " + ", ".join(failed)
         if unread:

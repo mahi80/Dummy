@@ -142,10 +142,38 @@ def read_fields(kind: Kind, text: str) -> dict[str, str]:
     return found
 
 
+def _squash(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", value.lower())
+
+
+def grounded(extracted: dict[str, Any] | None, kind: Kind, text: str) -> dict[str, str]:
+    """Keep only the model's values that are this kind's fields and appear in the text.
+
+    A language model reading a document may misread or invent; a value that cannot
+    be found in the document's own text is dropped, so a check never rests on it.
+    """
+    body = _squash(text)
+    kept: dict[str, str] = {}
+    for key, value in (extracted or {}).items():
+        if key in kind.fields and isinstance(value, (str, int, float)) and str(value).strip():
+            value = str(value).strip()
+            if _squash(value) and _squash(value) in body:
+                kept[key] = value
+    return kept
+
+
 def check(
-    kind_key: str, text: str | None, application: dict[str, Any], tolerance_pct: float = 5
+    kind_key: str,
+    text: str | None,
+    application: dict[str, Any],
+    tolerance_pct: float = 5,
+    extracted: dict[str, Any] | None = None,
 ) -> dict:
-    """Compare one uploaded document with the application."""
+    """Compare one uploaded document with the application.
+
+    Fields are read from "Label: value" lines. `extracted`, from a language model,
+    fills only fields those lines missed, and only with values found in the text.
+    """
     kind = KINDS[kind_key]
     applicant = application.get("applicant") or {}
     result: dict[str, Any] = {"kind": kind_key, "label": kind.label, "checks": [], "fields": {}}
@@ -154,6 +182,14 @@ def check(
         result["note"] = "No text could be read from the file. A person needs to check it by eye."
         return result
     fields = read_fields(kind, text)
+    by_model = {k: v for k, v in grounded(extracted, kind, text).items() if k not in fields}
+    if extracted is not None:
+        result["read_by"] = "language model and labels" if by_model else "labels"
+        result["model_fields"] = sorted(by_model)
+        dropped = sorted(set(extracted or {}) - set(grounded(extracted, kind, text)))
+        if dropped:
+            result["model_dropped"] = dropped  # proposed by the model, not found in the text
+    fields = fields | by_model
     result["fields"] = fields
     if not fields:
         result["result"] = "unreadable"

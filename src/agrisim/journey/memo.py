@@ -8,6 +8,7 @@ also appears in the facts.
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import date
 from typing import Any
@@ -209,6 +210,39 @@ class MemoDrafter:
         from langchain.chat_models import init_chat_model
 
         return cls(init_chat_model(spec))
+
+    @property
+    def has_model(self) -> bool:
+        return self._model is not None
+
+    async def read_document(self, label: str, fields: dict[str, tuple[str, ...]], text: str
+                            ) -> dict[str, Any] | None:  # fmt: skip
+        """Ask the model for a document's fields. None when there is no model or it fails.
+
+        The caller keeps only values that appear in the document's own text.
+        """
+        if self._model is None:
+            return None
+        wanted = "\n".join(f"- {key}: printed as {' or '.join(labels)}"
+                           for key, labels in fields.items())  # fmt: skip
+        prompt = (
+            f"Read this document, a {label}, and return the fields below as one JSON object. "
+            "Copy each value exactly as printed. Leave a field out if it is not in the text. "
+            f"JSON only.\n\nFields:\n{wanted}\n\nDocument text:\n{text[:6000]}"
+        )
+        try:
+            reply = await self._model.ainvoke(prompt)
+            raw = reply.text if isinstance(reply.text, str) else reply.text()
+        except Exception:
+            return None
+        found = re.search(r"\{.*\}", raw, re.S)
+        if not found:
+            return {}
+        try:
+            value = json.loads(found.group())
+        except ValueError:
+            return {}
+        return value if isinstance(value, dict) else {}
 
     async def draft(self, state: dict[str, Any], today: date) -> str:
         memo = template_memo(state, today)

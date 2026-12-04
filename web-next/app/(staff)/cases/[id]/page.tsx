@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  ApplicantPanel, BusinessPanel, CreditReport, DocumentChecks, Facts, LimitPanel, OfferTerms, Scorecard, Section, TailoringPanel,
+  ApplicantPanel, BusinessPanel, CreditReport, DocumentChecks, Facts, LimitPanel, OfferTerms, Scorecard, Section, TailoringPanel, WhyHere,
 } from "@/components/case/panels";
 import { fetcher, post } from "@/lib/api";
 import { clock, inr } from "@/lib/format";
@@ -98,6 +98,7 @@ export default function CasePage({ params }: { params: Promise<{ id: string }> }
 
             <TabsContent value="summary" className="space-y-5">
               {!d && <Section title="Working"><p className="text-sm text-muted">The journey is gathering data. This page follows it.</p></Section>}
+              <WhyHere decision={d} docChecks={data.doc_checks} requests={data.requests} supplied={data.supplied} />
               <ApplicantPanel applicant={data.applicant} caseId={c.case_id} />
               <div className="grid gap-5 lg:grid-cols-2">
                 <Scorecard decision={d} />

@@ -24,6 +24,7 @@ const CHECKS = [
 ];
 
 const MODEL = [
+  ["Reading uploaded documents", "Labels first; the model fills only missed fields, and only with values found in the document's text", "Labels alone; unreadable files go to a person"],
   ["Reading answers in the chat", "Each value passes the same validator as a typed answer", "Dropped; the question is asked again"],
   ["Wording the assistant's messages", "No number may appear that the scripted text lacks", "The scripted text is sent"],
   ["Answering policy questions", "Only this product's policy; similarity floor; no unsupported numbers", "The clause is quoted, or it declines to guess"],

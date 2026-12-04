@@ -170,7 +170,7 @@ def test_a_missing_land_record_is_asked_for_and_the_upload_reaches_the_underwrit
     html = settle(client, url)
     assert status_of(app, client, url) == "needs_review"
     assert "Land record extract, attached." in html
-    assert "Your application is with a loan officer now" in html
+    assert "We are processing your loan request" in html
 
     # the underwriter's side of the same case
     as_underwriter(client)

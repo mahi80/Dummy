@@ -114,7 +114,7 @@ the reasons behind the main design choices.
 | Documents | Policy PDFs, credit memo, Key Fact Statement, sanction letter, applicant uploads | Flat files, checksums in PostgreSQL |
 | App | Applicant chat (recommendation, documents, consent, offer with a harvest calendar) and underwriter desk, queue, case page, rules, policy and systems | Next.js (App Router), TypeScript, Tailwind CSS, shadcn/ui, SWR |
 | API | Every page and action as JSON for the app, sign-in, documents | FastAPI; an LLM for the chat when `AGRISIM_LLM` is set |
-| Document checks | Reads each uploaded PDF and compares name, PAN, land area, price, model, GSTIN, turnover and animals with the application | pypdf |
+| Document checks | Reads each uploaded PDF (labels first, then the language model when `AGRISIM_LLM` is set, keeping only values found in the text) and compares name, PAN, land area, price, model, GSTIN, turnover and animals with the application | pypdf, LangChain |
 | Tailoring | Times repayments to the account's monthly inflows; lists other products that fit | Rules as data |
 | Classic console | The same screens server-rendered, kept as a fallback on port 8000 | FastAPI, Jinja, HTMX |
 | Sign-in | Two doors, applicant and underwriter; any Google account, underwriters from a named list, or a demo sign-in when no Google client is set | OpenID Connect |
@@ -296,7 +296,8 @@ price and the acres. For each document, *Get a dummy copy*, then upload it. Agre
 and send: the assistant checks your documents, matches the repayments to your
 income and makes an offer. Try `CCCPC3333C` for a borderline file that goes to an
 underwriter, or *one with a mistake* on the quotation to see a failed check. The
-demo PANs are listed on the applicant's home page.
+demo PANs are listed on the applicant's home page. Ready-made dummy PDFs for every
+product, matching and with a mistake, are in [docs/demo-documents](docs/demo-documents).
 
 Other products: choose *A registered business*, "working capital for stock", "15
 lakh", any business name and a turnover; `KKKPK1234K` gives a business whose GST

@@ -112,7 +112,7 @@ export default function ChatPage({ params }: { params: Promise<{ id: string }> }
           ) : step === "officer" ? (
             <div className="flex items-start gap-3 rounded-2xl bg-mustard-soft p-4">
               <Clock3 className="mt-0.5 size-5 shrink-0" />
-              <p className="text-sm">A loan officer is looking at your application. You can leave this page; it will be here when you come back.</p>
+              <p className="text-sm">We are processing your loan request. A loan officer is reviewing it, and the answer will appear here. You can sign out and sign in later to check the status.</p>
             </div>
           ) : step === "failed" ? (
             <Button onClick={() => act("retry")} disabled={busy}><RefreshCw /> Try again</Button>

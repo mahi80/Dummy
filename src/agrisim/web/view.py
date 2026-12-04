@@ -696,8 +696,9 @@ def chat_thread(case: dict, state: dict, trail: list[dict], documents: list[dict
         elif kind == "review.requested":
             say(
                 "bot",
-                "Your application is with a loan officer now. I will tell you as soon as "
-                "they have decided. You can leave this page and come back.",
+                "We are processing your loan request: a loan officer is reviewing it now. "
+                "We will get back to you here as soon as they decide. You can sign out; "
+                "sign in again any time to see the status of your application.",
                 record,
             )
         elif kind == "review.submitted":

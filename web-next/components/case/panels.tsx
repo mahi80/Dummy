@@ -272,6 +272,12 @@ export function DocumentChecks({ checks, documents, onRestore }: { checks: any[]
                     <Badge tone={r.tone}>{r.text}</Badge>
                   </div>
                   {d.note && <p className="mt-2 text-sm text-muted">{d.note}</p>}
+                  {d.read_by && (
+                    <p className="mt-2 text-xs text-muted">
+                      Read by {d.read_by}{d.model_fields?.length ? `; the model found ${d.model_fields.join(", ")}` : ""}
+                      {d.model_dropped?.length ? `; ignored ${d.model_dropped.join(", ")} (not in the document)` : ""}.
+                    </p>
+                  )}
                   {d.checks?.length > 0 && (
                     <table className="mt-3 w-full text-sm">
                       <thead className="text-left text-xs text-muted"><tr><th className="pb-1">Check</th><th className="pb-1">Application</th><th className="pb-1">Document</th><th className="pb-1">Result</th></tr></thead>
@@ -332,5 +338,40 @@ export function Facts({ groups }: { groups: any[] }) {
         </Section>
       ))}
     </div>
+  );
+}
+
+
+/* --- why the rules did not decide alone ---------------------------------------- */
+export function WhyHere({ decision, docChecks, requests, supplied }: { decision: any; docChecks: any[]; requests: any[]; supplied: Record<string, string | null> }) {
+  if (!decision || decision.lane === "green") return null;
+  const reasons = (decision.reasons ?? []).filter((r: any) => r.kind !== "info");
+  const failed = (docChecks ?? []).filter((d) => d.result !== "passed");
+  const gaps: string[] = decision.features?.data_gaps ?? [];
+  const decline = decision.lane === "decline";
+  return (
+    <section className={cn("rounded-2xl border-2 p-5 sm:p-6", decline ? "border-red/40 bg-red-soft/40" : "border-mustard bg-mustard-soft/40")}>
+      <h2 className="font-display text-lg font-bold">{decline ? "Why the rules declined this" : "Why this did not go straight through"}</h2>
+      <p className="mt-1 text-sm text-muted">
+        {decline
+          ? "A hard stop fired. No one may approve it; the reasons below go to the applicant where policy allows."
+          : `The rule engine scored it ${decision.score} (straight through from ${decision.bands.green_from}) and these rules asked for a person.`}
+      </p>
+      <ol className="mt-4 space-y-2.5">
+        {reasons.map((r: any, i: number) => (
+          <li key={r.code} className="flex gap-3 text-sm">
+            <span className={cn("grid size-6 shrink-0 place-items-center rounded-full text-xs font-bold text-white", r.kind === "hard_stop" ? "bg-red" : "bg-[#8a6500]")}>{i + 1}</span>
+            <span><span className="font-semibold">{r.text}.</span> <span className="text-muted">{r.code}, policy {r.policy_ref}</span></span>
+          </li>
+        ))}
+      </ol>
+      {(failed.length > 0 || gaps.length > 0 || requests?.length > 0) && (
+        <dl className="mt-4 grid gap-3 border-t border-line pt-4 text-sm sm:grid-cols-3">
+          <div><dt className="text-xs font-semibold text-muted">Documents not matching</dt><dd className="mt-0.5">{failed.length ? failed.map((d) => d.label).join(", ") : "none"}</dd></div>
+          <div><dt className="text-xs font-semibold text-muted">Sources that did not answer</dt><dd className="mt-0.5">{gaps.length ? gaps.join(", ") : "none"}</dd></div>
+          <div><dt className="text-xs font-semibold text-muted">Asked of the applicant</dt><dd className="mt-0.5">{requests?.length ? requests.map((r: any) => `${r.label}${supplied?.[r.key] ? " (sent)" : supplied && r.key in supplied ? " (not sent)" : ""}`).join(", ") : "nothing"}</dd></div>
+        </dl>
+      )}
+    </section>
   );
 }
