@@ -118,7 +118,7 @@ the reasons behind the main design choices.
 | Tailoring | Times repayments to the account's monthly inflows; lists other products that fit | Rules as data |
 | Classic console | The same screens server-rendered, kept as a fallback on port 8000 | FastAPI, Jinja, HTMX |
 | Sign-in | Two doors, applicant and underwriter; any Google account, underwriters from a named list, or a demo sign-in when no Google client is set | OpenID Connect |
-| Agent controls | Read-only tools for agents, consent per data type, checked model output, hash-chained audit: see [docs/AGENT_CONTROLS.md](docs/AGENT_CONTROLS.md) | Gateway, bus access list, PostgreSQL triggers |
+| Agent controls | Read-only tools for agents, consent per data type, checked model output, hash-chained audit: the *Agent controls* page in the app and [docs/AGENT_CONTROLS.md](docs/AGENT_CONTROLS.md) | Gateway, bus access list, PostgreSQL triggers |
 
 ## The app
 

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import useSWR from "swr";
-import { BookOpenText, Gauge, Inbox, LayoutDashboard, LogOut, Menu, ScrollText, ServerCog, X } from "lucide-react";
+import { BookOpenText, Gauge, Inbox, LayoutDashboard, LogOut, Menu, ScrollText, ServerCog, ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
 import { Brand, SimulationNote } from "./brand";
 import { signOut, useSession } from "./use-session";
@@ -15,6 +15,7 @@ const NAV = [
   { href: "/rules", label: "Products and rules", icon: ScrollText },
   { href: "/policy", label: "Policy", icon: BookOpenText },
   { href: "/systems", label: "Systems", icon: ServerCog },
+  { href: "/controls", label: "Agent controls", icon: ShieldCheck },
 ];
 
 export function StaffShell({ children }: { children: React.ReactNode }) {
