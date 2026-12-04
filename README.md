@@ -3,10 +3,13 @@
 A working simulation of an AI-led lending platform for an Indian bank, with two
 sides in one app:
 
-- **Applicants** sign in and chat with an assistant. It asks what they do and
-  what they need, recommends a loan from the product catalogue, collects their
-  details and documents (with a dummy copy of each for demos), checks the
-  documents, and asks them to wait while the bank's systems are read.
+- **Applicants** sign in and chat with an assistant, typed or by voice in Hindi
+  with Saathi. It asks who they are first (name, date of birth, gender, mobile,
+  email), then what they do and what they need, and only then recommends a loan
+  from the product catalogue. It collects their documents (with a dummy copy of
+  each for demos), reads each one as it arrives, says if it does not match what
+  they typed, and asks them to wait while the bank's systems are read. Every
+  answer can be corrected before the application is sent.
 - **Underwriters** sign in to a desk. Each case shows what the LangGraph journey
   found: the applicant's own words against the bank's records, the CIBIL-style
   credit report, every document check, the cash-flow tailoring, the limit, the
@@ -57,7 +60,7 @@ greenfield platform that connects to the bank's systems and outside sources.
 
 | The brief asks for | What this build does | Where |
 |---|---|---|
-| New SME lending across sectors | Six products for five sectors: crop farming, dairy and poultry, registered SMEs, micro businesses and shops. The chat asks the sector and the purpose, then recommends the product that fits and says why. | `rules/*.json` (`offering`), `intake/catalogue.py` |
+| New SME lending across sectors | Six products for five sectors: crop farming, dairy and poultry, registered SMEs, micro businesses and shops. The chat asks who the applicant is, then the sector, the purpose and the amount, and only then recommends the product that fits and says why. | `rules/*.json` (`offering`), `intake/catalogue.py` |
 | A focus on agriculture | Crop loan sized by scale of finance on acres verified in the land and crop records; tractor loan with instalments after harvest; dairy and poultry limits per animal, checked against the milk society passbook. | `rules/engine.py`, `sot/land_records.py`, `journey/tailor.py` |
 | AI that pre-approves loans | A LangGraph journey gathers the data, checks the documents, tailors and decides. A clean file gets an offer and a Key Fact Statement within seconds, with no person. The decision itself is made by the rule engine; language models only talk to the applicant and draft the memo. | `journey/graph.py`, `rules/engine.py` |
 | Managing risk | Scorecard, hard stops and referral rules per product; CIBIL-style bureau report with 24 months of payment history; conduct of existing loans; GST turnover checked against what was declared; document checks; a missing source becomes a named gap that sends the file to a person, never a guess. | `rules/*.json`, `rules/features.py`, `documents/kinds.py` |
@@ -171,9 +174,9 @@ The older server-rendered console (FastAPI templates) still runs at
 
 | Sign in | Applicant's offer |
 |---|---|
-| ![Sign in](docs/next-login.jpg) | ![The offer with its harvest calendar](docs/next-offer.jpg) |
-| **Underwriter's desk** | **A case** |
-| ![The desk](docs/next-desk.jpg) | ![A case](docs/next-case.jpg) |
+| ![Sign in, with the demo kit](docs/next-login.jpg) | ![The offer, with repayments fitted to the cash flow](docs/next-offer.jpg) |
+| **Underwriter's desk** | **A case that needs a person** |
+| ![The desk](docs/next-desk.jpg) | ![A case, with why it did not go straight through](docs/next-case.jpg) |
 
 ## Run it
 
@@ -252,8 +255,9 @@ docker compose exec postgres psql -U agrisim -c 'select status, count(*) from ca
 
 ### On WSL Ubuntu
 
-It is a plain Linux stack, so all three ways work inside WSL 2, and you open
-`http://localhost:8000` from your Windows browser.
+It is a plain Linux stack, so all three ways work inside WSL 2, and you open the
+app at `http://localhost:3000` (the console and API are on `http://localhost:8000`)
+from your Windows browser.
 
 1. Get Docker, one of two ways. Either install Docker Desktop on Windows and turn
    on WSL integration for your Ubuntu under *Settings, Resources, WSL integration*.
@@ -271,7 +275,7 @@ It is a plain Linux stack, so all three ways work inside WSL 2, and you open
    is much faster.
 3. Run `docker compose up --build`, or the databases-in-Docker way above.
 
-If Windows cannot reach `localhost:8000`, publish on all interfaces and use the WSL
+If Windows cannot reach `localhost:3000`, publish on all interfaces and use the WSL
 address instead: `AGRISIM_BIND=0.0.0.0 docker compose up`, then `hostname -I`
 inside WSL gives the address. MongoDB needs a processor with AVX. Any recent PC
 has it, but some virtual machines hide it, and then the `mongo` container stops
@@ -318,11 +322,14 @@ so Google returns people to the app.
 
 ## A five-minute tour
 
-**As an applicant.** Open the app on <http://localhost:3000> and choose *I want a loan*. Start a new
-application and answer the assistant: crop farming, "I want to buy a tractor",
-"6 lakh". It suggests the tractor loan and says why. Give your name, a mobile, PAN
+**As an applicant.** Open the app on <http://localhost:3000>; the *Demo kit* on the
+sign-in page has every answer and document for eight sample people. Choose *I want a
+loan* and start a new application. Give your name, date of birth, gender, a mobile
+(any 10 digits) and your email first; then crop farming, "I want to buy a tractor",
+"6 lakh". Only now does it suggest the tractor loan, and say why. Then PAN
 `BBBPB2222B` (a demo PAN with a clean CIBIL record), Sehore, any tractor model, a
-price and the acres. For each document, *Get a dummy copy*, then upload it. Agree
+price and the acres. Or open Saathi (bottom right) and say "मुझे ट्रैक्टर के लिए छह
+लाख चाहिए". For each document, *Get a dummy copy*, then upload it. Agree
 and send: the assistant checks your documents, matches the repayments to your
 income and makes an offer. Try `CCCPC3333C` for a borderline file that goes to an
 underwriter, or *one with a mistake* on the quotation to see a failed check. The
@@ -347,14 +354,14 @@ for Diwali" and `JJJPJ9999J` gets a cash credit limit, because its sales are ste
    words beside the bank's record, the credit report with 24 months of payment
    history per account, the document checks, and why the repayments fall when
    they do.
-![The desk: applications by where they are](docs/desk.png)
+![Needs you: the cases the rules did not decide alone, with why](docs/needs-you.jpg)
 
 4. **Systems.** Make `agri.land.get.v1` fail its next two calls and send a clean
    application: the third attempt succeeds and the case still goes straight through.
 5. **Products and rules.** The catalogue, and each product's active rule set, as
    read from MongoDB for every decision.
 
-![A case waiting for an underwriter](docs/case.png)
+![Systems: break a service on purpose and watch a case recover](docs/systems.jpg)
 
 ## How a case travels
 
@@ -410,7 +417,7 @@ answer from those clauses, and the answer is dropped if it states a figure the
 clauses do not contain. The conversation is rebuilt from the audit trail, so what
 the applicant saw is what the record says happened.
 
-![Applying by chat](docs/chat.png)
+![Applying by chat: Your answers beside the conversation, each one editable](docs/chat.jpg)
 
 ### Saathi, the Hindi assistant
 
@@ -432,6 +439,9 @@ Saathi only calls the same actions as the buttons, so every rule and check still
 applies. Every line it hears and says goes into the `assistant_log` table with the
 user, page, intent, action and case.
 
+
+![Saathi starts the application from one sentence in Hindi, then asks each question](docs/saathi.jpg)
+
 ### Guardrails and masking
 
 Before anything an applicant types or says reaches the journey or a model, it
@@ -452,6 +462,9 @@ before it is shown. Personal details (name, address, age, gender, PAN, Aadhaar,
 mobile, email, ...) are masked as `⟦NAME-A⟧`, `⟦PAN-A⟧` and so on before any model
 call and unmasked in the reply. The details are in
 [docs/AGENT_CONTROLS.md](docs/AGENT_CONTROLS.md#3a-guardrails-on-what-users-send-and-what-a-model-says).
+
+
+![The guardrails refuse prompt injection and SQL injection in the chat](docs/guardrails.jpg)
 
 ### The order of questions, and correcting answers
 
@@ -485,6 +498,9 @@ the document shows ZZZPZ0000Z") and *Your answers* offers **Use the document's
 value**; otherwise the applicant uploads the right document. The loan officer
 still sees the document and its checks.
 
+
+![A PAN card that does not match: the chat says how, and Your answers offers the document's value](docs/mismatch.jpg)
+
 ### Demo kit
 
 [`/demo`](https://agrisim-6wwb.onrender.com/demo), linked from the sign-in page and
@@ -494,6 +510,9 @@ the chat asks, each with a copy button, and their documents as PDFs, each also w
 one detail changed. *Download everything* gives a zip with the documents, a
 `people.csv` and a README. The documents are drawn from the same answers, date of
 birth and gender included, so they match what is typed.
+
+
+![The demo kit: sample applicants, every answer, and their documents](docs/demo-kit.jpg)
 
 ### The mobile number and email
 
@@ -637,6 +656,8 @@ and pick this repository.
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The OAuth client from the section above |
 | `AGRISIM_UNDERWRITERS` | The emails that may sign in as underwriters, comma-separated. Any Google account may apply. |
 | `AGRISIM_CONTACT_EMAIL` | Optional, shown on the privacy page |
+| `AGRISIM_LLM`, `ANTHROPIC_API_KEY` | Optional: the model for the chat, document and photo reading, and the guardrails' self-check |
+| `AGRISIM_SMTP_USER`, `AGRISIM_SMTP_PASSWORD` | Optional: a Gmail address and app password, to email the loan documents (the free plan may block outgoing mail) |
 
 In the Google client, add `https://<your app>.onrender.com/auth/callback` (this deploy: `https://agrisim-6wwb.onrender.com`) as a
 redirect URI, and publish the consent screen (*Audience > Publish app*) so any
@@ -663,10 +684,14 @@ src/agrisim/
   journey/       gateway, graph, runner, memo, paperwork
   rules/         rule engine and the six bundled rule sets
   stores/        PostgreSQL, MongoDB, files, in-memory stand-ins
-  documents/     PDFs, policy texts, chunking, embeddings
-  web/           console: routes, sign-in, templates, styles
-tests/           221 tests
-web-next/        the Next.js app: app/ pages, components/, lib/api.ts
+  documents/     PDFs, policy texts, chunking, embeddings, reading uploads
+  guard/         NeMo Guardrails rails and their config, PII masking
+  intake/        the applicant's questions, in order, and the chat model
+  demo_kit.py    sample applicants and their documents
+  mail.py        emailing the loan documents
+  web/           console and JSON API: routes, sign-in, templates
+tests/           268 tests
+web-next/        the Next.js app: app/ pages, components/ (Saathi in components/assistant), lib/api.ts
 ```
 
 ## Tests
