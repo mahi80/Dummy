@@ -1,7 +1,7 @@
 "use client";
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Building2, ChevronRight, Factory, Landmark, Milk, Scissors, Store, Tractor, UserRound, Wheat } from "lucide-react";
+import { Building2, ChevronRight, FileText, Factory, Landmark, Milk, Scissors, Store, Tractor, UserRound, Wheat } from "lucide-react";
 import { Brand, SimulationNote } from "@/components/shell/brand";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -23,7 +23,8 @@ function SignIn() {
   const [role, setRole] = useState<"applicant" | "underwriter">(params.get("role") === "underwriter" ? "underwriter" : "applicant");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // A Google sign-in that was turned back (for example, not on the underwriter list).
+  const [error, setError] = useState<string | null>(params.get("error"));
 
   useEffect(() => {
     session(true).then((s) => {
@@ -104,6 +105,7 @@ function SignIn() {
 
           {info?.auth_mode === "google" ? (
             <div className="mt-8 space-y-3">
+              {error && <p role="alert" className="rounded-xl bg-red-soft px-4 py-3 text-sm text-red">{error}</p>}
               {info.google_ready ? (
                 <Button asChild size="lg" className="w-full">
                   <a href={`/auth/google?role=${role}`}>Continue with Google <ChevronRight /></a>
@@ -133,6 +135,14 @@ function SignIn() {
               </p>
             </form>
           )}
+          <a href="/demo" className="mt-8 flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-sm hover:border-leaf">
+            <FileText className="size-5 shrink-0 text-leaf" />
+            <span>
+              <span className="block font-semibold text-ink">Demo kit</span>
+              <span className="text-muted">Sample applicants and their documents to download.</span>
+            </span>
+            <ChevronRight className="ml-auto size-4 text-muted" />
+          </a>
           <SimulationNote className="mt-12" />
         </div>
       </section>

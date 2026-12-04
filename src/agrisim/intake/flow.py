@@ -1,9 +1,14 @@
 """The applicant's conversation before an application is submitted.
 
-The assistant asks for one thing at a time: what the applicant does, what the
-money is for, how much, which product (it recommends), who they are, the
-product's own questions, then documents and consent. Every answer is checked by
-plain validation here, whether the applicant tapped a button or typed.
+The assistant asks for one thing at a time. First who the applicant is (name,
+date of birth, gender, mobile, email): with those a lead is recorded. Then what
+they do, what the money is for and how much; only then does it recommend a loan.
+Then PAN, district, the product's own questions, documents and consent.
+
+Anything the applicant mentions before it is asked (for example "I need 3 lakh
+for my kirana shop" while giving their name) is kept in the draft at once, so the
+form, the chat and the voice assistant all show it and it is not asked again.
+Every answer is checked by plain validation here, whether the applicant tapped a button or typed.
 
 With a language model configured, typed answers go to the model first, which may
 pick several fields out of one sentence ("I'm Ramesh from Sehore, I need a lakh
@@ -16,6 +21,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from agrisim.documents.kinds import KINDS
@@ -26,6 +32,22 @@ from agrisim.world.generator import GEOGRAPHY, STATE_OF
 DONE = "__done__"
 AGREE = "__agree__"
 MIN_AMOUNT, MAX_AMOUNT = 5_000, 50_000_000
+PERSONAL = ("name", "dob", "gender", "mobile", "email")  # a lead once all are in
+GENDERS = [("female", "Female"), ("male", "Male"), ("other", "Other")]
+MIN_AGE, MAX_AGE = 18, 75
+MONTHS = {m: i for i, m in enumerate(
+    "jan feb mar apr may jun jul aug sep oct nov dec".split(), start=1)}  # fmt: skip
+# Words that give away a line of work in a sentence said early.
+SECTOR_WORDS = {
+    "crop_farming": re.compile(r"\b(farm\w*|crops?|wheat|paddy|rice|onions?|soya\w*|seeds?|"
+                               r"fertili[sz]er|tractors?|acres?|kheti|fasal)\b", re.I),
+    "dairy_poultry": re.compile(r"\b(dairy|cows?|buffalo\w*|milk|poultry|chickens?|birds?|"
+                                r"goats?|cattle)\b", re.I),
+    "kirana": re.compile(r"\b(kirana|shop|store|grocery|dukaan|dukan)\b", re.I),
+    "sme": re.compile(r"\b(factory|company|gst|manufactur\w*|msme|unit|workshop)\b", re.I),
+    "micro_enterprise": re.compile(r"\b(tailor\w*|parlou?r|stall|repair\w*|mudra|thela)\b",
+                                   re.I),
+}  # fmt: skip
 QUESTION = re.compile(r"\?\s*$|^(what|why|how|when|which|can|could|is|are|do|does|will)\b", re.I)
 
 
@@ -72,6 +94,30 @@ def parse_amount(text: str) -> float | None:
         else 1
     )  # fmt: skip
     return round(number * scale, 2)
+
+
+def parse_dob(text: str, today: date | None = None) -> date | None:
+    """A date of birth from 12/03/1985, 12-3-1985, 1985-03-12 or 12 March 1985."""
+    t = text.strip().lower().replace(",", " ")
+    m = re.search(r"\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b", t)
+    if m:
+        y, mo, d = int(m[1]), int(m[2]), int(m[3])
+    elif m := re.search(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b", t):
+        d, mo, y = int(m[1]), int(m[2]), int(m[3])
+    elif m := re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*\s+(\d{4})\b", t):
+        d, mo, y = int(m[1]), MONTHS.get(m[2], 0), int(m[3])
+    elif m := re.search(r"\b([a-z]{3})[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?\s+(\d{4})\b", t):
+        mo, d, y = MONTHS.get(m[1], 0), int(m[2]), int(m[3])
+    else:
+        return None
+    try:
+        return date(y, mo, d)
+    except ValueError:
+        return None
+
+
+def age_on(born: date, today: date) -> int:
+    return today.year - born.year - ((today.month, today.day) < (born.month, born.day))
 
 
 def _choice(field_: Field, text: str) -> str | None:
@@ -130,6 +176,18 @@ def validate(field_: Field, text: str) -> tuple[Any, str | None]:
         if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", email):
             return None, "Please give an email address, like name@gmail.com."
         return email, None
+    if field_.kind == "dob":
+        born = parse_dob(raw)
+        if born is None:
+            return None, "Please give your date of birth as day, month and year, like 12/03/1985."
+        age = age_on(born, date.today())
+        if not MIN_AGE <= age <= MAX_AGE:
+            return (
+                None,
+                f"Applicants must be {MIN_AGE} to {MAX_AGE} years old; that date makes "
+                f"you {age}. Please check the date of birth.",
+            )
+        return born.isoformat(), None
     if field_.kind == "pan":
         pan = raw.replace(" ", "").upper()
         if not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]|SIMPAN[0-9]{4}", pan):
@@ -139,6 +197,10 @@ def validate(field_: Field, text: str) -> tuple[Any, str | None]:
     if len(text_value) < 2:
         return None, "Please tell me in a few words."
     return text_value, None
+
+
+def _dob_text(iso: str | None) -> str:
+    return date.fromisoformat(iso).strftime("%d %b %Y") if iso else ""
 
 
 class Intake:
@@ -160,7 +222,17 @@ class Intake:
         answers = draft["answers"]
         sectors = sectors_on_offer(self.rule_sets)
         out = [
-            Field("sector", "First, what do you do for a living?", "choice", sectors),
+            Field("name", "First, your full name, as on your PAN card?", "name",
+                  placeholder="Ramesh Patel"),
+            Field("dob", "Your date of birth?", "dob", placeholder="12/03/1985",
+                  hint="Day, month and year. Your age is worked out from it."),
+            Field("gender", "Your gender?", "choice", GENDERS),
+            Field("mobile", "Your mobile number?", "mobile", placeholder="98765 43210",
+                  hint="Any 10-digit mobile number works in this demo."),
+            Field("email", "Your email address? Your loan documents are sent there.", "email",
+                  placeholder="you@gmail.com"),
+            Field("sector", "Now about the loan: what do you do for a living?", "choice",
+                  sectors),
             Field("purpose", "What do you need the money for?", "text",
                   placeholder="Seeds and fertiliser for wheat; a new tractor"),
             Field("amount", "How much do you need, in rupees?", "amount",
@@ -170,12 +242,6 @@ class Intake:
         options = [(r["product"], r["name"]) for r in recs]
         out.append(Field("product", "Which loan would you like?", "choice", options))
         out += [
-            Field("name", "What is your full name, as on your PAN card?", "name",
-                  placeholder="Ramesh Patel"),
-            Field("mobile", "Your mobile number?", "mobile", placeholder="98765 43210",
-                  hint="Any 10-digit mobile number works in this demo."),
-            Field("email", "Your email address? Your loan documents are sent there.", "email",
-                  placeholder="you@gmail.com"),
             Field("pan", "Your PAN?", "pan", placeholder="ABCPK1234D",
                   hint="Demo PANs pin an outcome; any other PAN draws a realistic profile."),
             Field("district", "Which district do you live in?", "choice", DISTRICTS),
@@ -271,6 +337,13 @@ class Intake:
                 )
                 answers.pop("product")
                 answers["product_pending"] = value
+        if key == "dob":
+            answers["age"] = age_on(date.fromisoformat(value), date.today())
+        if not draft.get("lead_at") and all(k in answers for k in PERSONAL):
+            # Who the applicant is, and how to reach them: the lead is recorded now.
+            draft["lead_at"] = date.today().isoformat()
+            first = answers["name"].split(" ")[0]
+            said.append(f"Thank you, {first}. Your details are saved. Now, about the loan.")
         if key == "amount" and answers.get("product_pending"):
             offering = self.by_product[answers.pop("product_pending")]
             if offering["amount_min"] <= value <= offering["amount_max"]:
@@ -331,10 +404,50 @@ class Intake:
                     applied.append(key)
             if applied:
                 return out
+        # Something said ahead of its question ("I need 3 lakh for my kirana shop" when
+        # asked for a name) is kept, so it is not asked again; the question stands.
+        noted = self.notice(draft, text)
+        if noted:
+            out["said"].append("Noted: " + "; ".join(noted) + ". I will come back to that.")
+            return out
         if QUESTION.search(text):
             out["question"] = text
             return out
         out["problem"] = problem
+        return out
+
+    def remember(self, draft: dict, key: str, text: str) -> str | None:
+        """Keep an answer given ahead of its question. Returns how it was understood."""
+        item = next((f for f in self.fields(draft) if f.key == key), None)
+        if item is None or key in draft["answers"] or key in ("product", "documents", "consent"):
+            return None
+        value, problem = validate(item, text)
+        if problem is not None:
+            return None
+        self.apply(draft, key, value)
+        if key == "amount":
+            return inr(value)
+        if item.options:
+            return dict(item.options).get(value, str(value))
+        return str(value)
+
+    def notice(self, draft: dict, text: str) -> list[str]:
+        """The line of work and amount in a sentence given early, kept in the draft."""
+        a, out = draft["answers"], []
+        if "amount" not in a and re.search(r"\d\s*(lakhs?|lacs?|crores?|k\b|thousand)|₹|rs\.?\s*\d|"
+                                           r"rupees", text, re.I):  # fmt: skip
+            got = self.remember(draft, "amount", text)
+            if got:
+                out.append(f"amount {got}")
+        if "sector" not in a:
+            on_offer = {
+                v for v, _ in next(f for f in self.fields(draft) if f.key == "sector").options
+            }
+            hits = [v for v, words in SECTOR_WORDS.items() if v in on_offer and words.search(text)]
+            if len(hits) == 1:
+                got = self.remember(draft, "sector", hits[0])
+                if got:
+                    out.append(f"line of work {got.lower()}")
         return out
 
     def extractable(self, draft: dict) -> list[dict]:
@@ -368,6 +481,9 @@ class Intake:
             "uploads": dict(draft.get("uploads") or {}),
             "applicant": {
                 "name": a["name"],
+                "dob": a.get("dob"),
+                "age": a.get("age"),
+                "gender": a.get("gender"),
                 "mobile": a["mobile"],
                 "email": a.get("email"),
                 "pan": a["pan"],
@@ -380,17 +496,60 @@ class Intake:
             app[spec["key"]] = a.get(spec["key"])
         return app
 
+    def editable(self, draft: dict) -> list[dict]:
+        """Answers the applicant may correct before submitting: each with its field."""
+        rows, a = [], draft["answers"]
+        shown = dict(self.summary(draft))
+        labels = {"name": "Name", "dob": "Date of birth", "gender": "Gender", "mobile": "Mobile",
+                  "email": "Email", "sector": "Line of work", "purpose": "For",
+                  "amount": "Amount", "pan": "PAN", "district": "District"}  # fmt: skip
+        for item in self.fields(draft):
+            if item.key not in a or item.key in ("product", "documents", "consent"):
+                continue
+            label = labels.get(item.key) or item.ask.split("?")[0].replace("What is ", "")
+            value = a[item.key]
+            raw = (date.fromisoformat(value).strftime("%d/%m/%Y") if item.key == "dob"
+                   else f"{value:g}" if isinstance(value, float) else str(value))  # fmt: skip
+            rows.append({"key": item.key, "label": label.capitalize() if label.islower() else label,
+                         "shown": shown.get(labels.get(item.key, ""), raw), "value": raw,
+                         "kind": item.kind, "options": item.options,
+                         "placeholder": item.placeholder})  # fmt: skip
+        return rows
+
+    def edit(self, draft: dict, key: str, text: str) -> tuple[list[str], str | None]:
+        """Correct one answer already given. Returns what the assistant says, or a problem."""
+        item = next((f for f in self.fields(draft) if f.key == key), None)
+        if item is None or key not in draft["answers"] or key in ("product", "documents",
+                                                                   "consent"):  # fmt: skip
+            return [], "That answer cannot be changed here."
+        value, problem = validate(item, text)
+        if problem:
+            return [], problem
+        before = self.product_of(draft)
+        said = self.apply(draft, key, value)
+        if before and not self.product_of(draft):
+            said.append("Because that changed, please choose the loan again.")
+        return said, None
+
+    def product_of(self, draft: dict) -> str | None:
+        return draft["answers"].get("product")
+
     def summary(self, draft: dict) -> list[tuple[str, str]]:
         """What the applicant has told us, for the review before consent."""
         a, offering = draft["answers"], self.offering(draft) or {}
         rows = [
+            ("Name", a.get("name", "")),
+            (
+                "Date of birth",
+                _dob_text(a.get("dob")) + (f" (age {a['age']})" if a.get("age") else ""),
+            ),  # fmt: skip
+            ("Gender", dict(GENDERS).get(a.get("gender", ""), "")),
+            ("Mobile", a.get("mobile", "")),
+            ("Email", a.get("email", "")),
             ("Line of work", SECTORS.get(a.get("sector", ""), {}).get("label", a.get("sector"))),
             ("Loan", offering.get("name", "")),
             ("For", a.get("purpose", "")),
             ("Amount", inr(a["amount"]) if a.get("amount") else ""),
-            ("Name", a.get("name", "")),
-            ("Mobile", a.get("mobile", "")),
-            ("Email", a.get("email", "")),
             ("PAN", a.get("pan", "")),
             ("District", a.get("district", "")),
         ]

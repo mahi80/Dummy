@@ -182,24 +182,20 @@ export function Saathi({ side }: { side: "applicant" | "underwriter" }) {
         const s = sector(text);
         if (s || has(text, "लोन", "loan", "आवेदन", "apply", "चाहिए", "chahiye", "कर्ज़", "कर्ज")) {
           speak("ठीक है, मैं आपका आवेदन शुरू कर रही हूँ।", { gesture: "point", intent: "start_application", action: "POST /api/apply/new", thenListen: false });
-          const res = await post("/api/apply/new");
+          // What was already said is kept on the server with the new application: it shows
+          // in the form at once, and is not asked again. Personal details are asked first.
+          const noted: Record<string, string> = { purpose: text };
+          if (s) noted.sector = s;
+          const n = amount(text);
+          if (n) noted.amount = String(n);
+          const res = await post("/api/apply/new", noted);
           const id = String(res.redirect ?? "").split("/").pop();
           if (!id) return;
-          // What was already said answers the first questions, in order; each answer
-          // is sent only if it is the one being asked.
-          const said: Record<string, string> = { purpose: text };
-          if (s) said.sector = s;
-          const n = amount(text);
-          if (n) said.amount = String(n);
-          let page = await fetcher(`/api/apply/${id}/live`);
-          for (let i = 0; i < 3 && page?.question && said[page.question.key]; i++) {
-            const key = page.question.key;
-            page = await post(`/api/apply/${id}/say`, { text: said[key] });
-            delete said[key];
-            if (page?.problem) break;
-          }
+          const page = await fetcher(`/api/apply/${id}/live`);
           await globalMutate(`/api/apply/${id}/live`, page, { revalidate: false });
           router.push(`/apply/${id}`);
+          const kept = [s ? "आपका काम" : "", n ? `${rupeesSpoken(n)} की ज़रूरत` : ""].filter(Boolean).join(" और ");
+          if (kept) speak(`${kept} मैंने याद रख लिया है। लोन सुझाने से पहले आपकी कुछ जानकारी चाहिए।`, { intent: "remembered", thenListen: false });
           return;
         }
         return speak("मैं लोन के आवेदन में मदद कर सकती हूँ, या आपके आवेदन का स्टेटस बता सकती हूँ। आपको क्या चाहिए?", { intent: "help" });

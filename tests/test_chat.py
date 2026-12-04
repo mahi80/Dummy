@@ -81,8 +81,9 @@ def apply(
     """Apply by chat as one of the scripted customers, with no uploads."""
     name, pan, district = answer_for(app, client, customer_id)
     url = start_chat(client)
-    for text in ("crop_farming", f"seeds and fertiliser for {crop}", amount, "crop-loan", name,
-                 "9876543210", "farmer@example.com", pan, district, crop, acres, DONE):  # fmt: skip
+    for text in (name, "12/03/1985", "male", "9876543210", "farmer@example.com", "crop_farming",
+                 f"seeds and fertiliser for {crop}", amount, "crop-loan", pan, district, crop,
+                 acres, DONE):  # fmt: skip
         html = say(client, url, text)
         assert 'class="problem"' not in html, (text, html[-800:])
     sent = client.post(url + "/submit", data={"agree": "1"} if agree else {})

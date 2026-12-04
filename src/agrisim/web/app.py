@@ -27,6 +27,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from starlette.middleware.sessions import SessionMiddleware
 
+from agrisim import demo_kit
 from agrisim.config import Settings
 from agrisim.documents import dummy, ensure_policy_library, search_policy
 from agrisim.documents.kinds import KINDS
@@ -797,6 +798,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             draft = draft_of(case)
             context["question"] = intake.question(draft)
             context["summary"] = intake.summary(draft)
+            context["editable"] = intake.editable(draft)
         return context | extra
 
     @app.get("/apply")
@@ -826,17 +828,24 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             created_by=user["id"], customer_name=user["name"]
         )
         intake = await intake_for(request)
+        draft: dict = {"answers": {}, "uploads": {}}
         if user.get("email"):
             # Signed in with Google: the documents go to that address, so it is not asked.
-            await save_draft(request, case_id, {"answers": {"email": user["email"]}, "uploads": {}})
+            draft["answers"]["email"] = user["email"]
+        # What the applicant already said, for example to the voice assistant ("3 lakh for
+        # my kirana shop"), is kept now and shown in the form; it is not asked again.
+        form = await request.form()
+        noted = []
+        for key in ("sector", "purpose", "amount"):
+            said = re.sub(r"\s+", " ", str(form.get(key) or "")).strip()[:300]
+            if said and (got := intake.remember(draft, key, said)):
+                noted.append(f"{key.replace('sector', 'line of work')} {got}")
+        await save_draft(request, case_id, draft)
         await bot_says(request, case_id, GREETING, phrase=False)
-        await bot_says(
-            request,
-            case_id,
-            intake.question_text(
-                draft_of(await platform_of(request).store.get_case(case_id) or {"application": {}})
-            ),
-        )
+        if noted:
+            await bot_says(request, case_id, "Noted: " + "; ".join(noted) + ". Before I suggest "
+                           "a loan, I need a few details about you.", phrase=False)  # fmt: skip
+        await bot_says(request, case_id, intake.question_text(draft))
         return RedirectResponse(f"/apply/{case_id}", status_code=303)
 
     @app.get("/apply/{case_id}")
@@ -943,8 +952,16 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             model = request.app.state.intake_model
             if model is not None:
                 model.last_masked = None
+            had_lead = bool(draft.get("lead_at"))
             result = await intake.handle(draft, text, history)
             await save_draft(request, case_id, draft)
+            if draft.get("lead_at") and not had_lead:
+                a = draft["answers"]
+                await platform_of(request).store.audit(
+                    case_id, "lead.created", f"Lead created: {a['name']}", actor="assistant",
+                    detail={"name": a["name"], "age": a.get("age"), "gender": a.get("gender"),
+                            "mobile": a.get("mobile"), "email": a.get("email")},
+                )  # fmt: skip
             if model is not None and model.last_masked is not None:
                 await platform_of(request).store.audit(
                     case_id, "llm.masked", "Message sent to the language model with personal "
@@ -973,6 +990,42 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
                 await bot_says(request, case_id, problem, phrase=False)
             elif intake.next_field(draft) is not None:
                 await bot_says(request, case_id, intake.question_text(draft))
+        context = await chat_context(request, case_id, problem=problem)
+        return await render(request, "_chat_live.html", context)
+
+    @app.post("/apply/{case_id}/edit")
+    async def apply_edit(request: Request, case_id: str):
+        """Correct an answer already given, from the form beside the chat."""
+        await auth.check_csrf(request)
+        case = await own_case(request, case_id, write=True)
+        problem = None
+        if case["status"] == INTAKE:
+            form = await request.form()
+            key = str(form.get("key") or "")[:40]
+            text = re.sub(r"\s+", " ", str(form.get("text") or "")).strip()[:300]
+            verdict = await request.app.state.guard.screen(text)
+            if not verdict.ok:
+                problem = await refuse(request, case_id, text, verdict)
+            else:
+                intake, draft = await intake_for(request), draft_of(case)
+                old = draft["answers"].get(key)
+                said, problem = intake.edit(draft, key, text)
+                if problem is None:
+                    await save_draft(request, case_id, draft)
+                    new = draft["answers"].get(key)
+                    await platform_of(request).store.audit(
+                        case_id, "chat.edit", f"The applicant corrected {key}",
+                        actor=f"applicant:{auth.require_user(request)['id']}",
+                        detail={"key": key, "old": old, "new": new},
+                    )  # fmt: skip
+                    row = next((r for r in intake.editable(draft) if r["key"] == key), None)
+                    label, shown = (row["label"], row["shown"]) if row else (key, new)
+                    await bot_says(request, case_id, f"Updated: {label} is now {shown}.",
+                                   phrase=False)  # fmt: skip
+                    for line in said:
+                        await bot_says(request, case_id, line, phrase=False)
+                    if intake.next_field(draft) is not None:
+                        await bot_says(request, case_id, intake.question_text(draft))
         context = await chat_context(request, case_id, problem=problem)
         return await render(request, "_chat_live.html", context)
 
@@ -1024,7 +1077,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         intake = await intake_for(request)
         answers = draft["answers"]
         application = {
-            "applicant": {k: answers.get(k) for k in ("name", "pan", "district")},
+            "applicant": {k: answers.get(k) for k in ("name", "pan", "district", "dob", "gender")},
             **{k: answers.get(k) for k in ("acres", "asset_price", "asset_model", "crop")},
         }
         if "product" in answers:
@@ -1342,6 +1395,38 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             "case_id": case_id if CASE_ID.fullmatch(case_id) else None,
         })  # fmt: skip
         return {"ok": True, "id": row.get("id")}
+
+    # --- the demo kit: sample applicants and their documents, open to anyone -----------
+
+    @app.get("/api/demo-kit")
+    async def demo_kit_list():
+        return {"people": [demo_kit.card(p) for p in demo_kit.PEOPLE]}
+
+    @app.get("/api/demo-kit/all.zip")
+    async def demo_kit_all():
+        return Response(demo_kit.zip_for(demo_kit.PEOPLE), media_type="application/zip",
+                        headers={"Content-Disposition":
+                                 'attachment; filename="agrisim-demo-kit.zip"'})  # fmt: skip
+
+    @app.get("/api/demo-kit/{person_id}.zip")
+    async def demo_kit_person(person_id: str):
+        person = demo_kit.BY_ID.get(person_id)
+        if person is None:
+            raise NotFound
+        return Response(demo_kit.zip_for([person]), media_type="application/zip",
+                        headers={"Content-Disposition":
+                                 f'attachment; filename="demo-{person_id}.zip"'})  # fmt: skip
+
+    @app.get("/api/demo-kit/{person_id}/{kind}.pdf")
+    async def demo_kit_document(person_id: str, kind: str, mistake: int = 0):
+        person = demo_kit.BY_ID.get(person_id)
+        if person is None or kind not in person["documents"]:
+            raise NotFound
+        name = f"{person_id}-{kind.replace('_', '-')}{'-with-mistake' if mistake else ''}.pdf"
+        disposition = f'attachment; filename="{name}"'
+        return Response(demo_kit.document(person, kind, faulty=bool(mistake)),
+                        media_type="application/pdf",
+                        headers={"Content-Disposition": disposition})  # fmt: skip
 
     @app.post("/api/assistant/screen")
     async def assistant_screen(request: Request):

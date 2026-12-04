@@ -66,8 +66,15 @@ def make(kind: str, application: dict[str, Any], *, faulty: bool = False) -> byt
     pan = applicant.get("pan") or "AAAPA1111A"
     district = applicant.get("district") or "Sehore"
     seed = pan + kind
+    # The applicant's own date of birth and gender, when given, so the papers match the form.
+    dob = applicant.get("dob")
+    born = (f"{dob[8:10]}/{dob[5:7]}/{dob[:4]}" if dob else
+            f"{int(_digits(pan + 'pan_card', 2)) % 28 + 1:02d}/0"
+            f"{int(_digits(pan + 'pan_card', 1)) % 9 + 1}/1984")  # fmt: skip
+    gender = {"female": "Female", "male": "Male", "other": "Other"}.get(
+        applicant.get("gender") or ""
+    )
     if kind == "pan_card":
-        born = f"{int(_digits(seed, 2)) % 28 + 1:02d}/0{int(_digits(seed, 1)) % 9 + 1}/1984"
         return _page(
             "Permanent Account Number Card",
             "Income Tax Department (specimen)",
@@ -86,8 +93,8 @@ def make(kind: str, application: dict[str, Any], *, faulty: bool = False) -> byt
         return _page(
             "Aadhaar (masked)",
             "Unique Identification Authority of India (specimen)",
-            [("Name", name), ("Year of birth", "1984"), ("District", district),
-             ("Aadhaar", number)],
+            [("Name", name), ("Date of birth", born), *([("Gender", gender)] if gender else []),
+             ("District", district), ("Aadhaar", number)],
             "Masked Aadhaar: only the last four digits are shown. "
             "Banks should not keep the full number.",
         )  # fmt: skip

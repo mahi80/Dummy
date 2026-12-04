@@ -71,8 +71,10 @@ def test_personal_data_is_masked_and_comes_back_unchanged():
             "Aadhaar 2345 6789 0123, a/c no 123456789012, IFSC SBIN0001234, DOB 12/03/1985. "
             "My brother: I am Suresh Kumar from Vidisha.")  # fmt: skip
     masked = vault.mask(text)
-    secrets = ("Ravi Gupta JJJPJ9999J 98765 ravi@ Sehore 41 male 6789 123456789012 SBIN0001234 "
-               "1985 Suresh Vidisha").split()
+    secrets = (
+        "Ravi Gupta JJJPJ9999J 98765 ravi@ Sehore 41 male 6789 123456789012 SBIN0001234 "
+        "1985 Suresh Vidisha"
+    ).split()
     for secret in secrets:
         assert secret not in masked, secret
     assert "2.5 lakh" in masked  # amounts are not personal and the model needs them

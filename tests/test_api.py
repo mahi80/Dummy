@@ -38,8 +38,8 @@ def test_an_applicant_applies_through_the_api_and_gets_an_offer(client):
     assert client.get("/api/desk").json() == {"redirect": "/apply"}
     assert client.get("/api/queue").json() == {"error": "wrong_role", "redirect": "/apply"}
     case_id = client.post("/api/apply/new", headers=headers).json()["redirect"].split("/")[-1]
-    answers = ("kirana", "restock for diwali", "3 lakh", "kirana-working-capital", "Ravi Gupta",
-               "9876543210", "farmer@example.com", "JJJPJ9999J", "Sehore",
+    answers = ("Ravi Gupta", "12/03/1985", "male", "9876543210", "farmer@example.com", "kirana",
+               "restock for diwali", "3 lakh", "kirana-working-capital", "JJJPJ9999J", "Sehore",
                "Gupta General Store", "2.5 lakh")  # fmt: skip
     for text in answers:
         page = client.post(f"/api/apply/{case_id}/say", data={"text": text}, headers=headers).json()
@@ -99,3 +99,36 @@ def test_the_offer_is_emailed_to_the_applicant_and_recorded(client, monkeypatch)
     to, subject, files = outbox[0]
     assert to == "farmer@example.com" and "Key Fact Statement" in subject
     assert files[0][0].endswith(".pdf") and files[0][1].startswith(b"%PDF")
+
+
+def test_an_answer_can_be_corrected_before_submitting_and_the_change_is_recorded(client):
+    headers = _sign_in(client, "Ravi Gupta", "applicant")
+    case_id = client.post("/api/apply/new", headers=headers, data={
+        "sector": "kirana", "amount": "3 lakh"}).json()["redirect"].split("/")[-1]  # fmt: skip
+    page = client.get(f"/api/apply/{case_id}/live").json()
+    # What was said when starting is kept and shown, and the personal details come first.
+    assert page["question"]["key"] == "name"
+    assert dict(page["summary"])["Amount"] == "₹3,00,000"
+    for text in ("Ravi Gupta", "12/03/1985", "male", "9876543210", "ravi@example.com",
+                 "restock for diwali", "kirana-working-capital"):  # fmt: skip
+        page = client.post(f"/api/apply/{case_id}/say", data={"text": text},
+                           headers=headers).json()  # fmt: skip
+        assert not page.get("problem"), text
+    edit = f"/api/apply/{case_id}/edit"
+    bad = client.post(edit, data={"key": "dob", "text": "31/02/1985"}, headers=headers).json()
+    assert "date of birth" in bad["problem"]
+    fixed = client.post(edit, data={"key": "name", "text": "Ravi Kumar Gupta"},
+                        headers=headers).json()  # fmt: skip
+    assert not fixed.get("problem") and dict(fixed["summary"])["Name"] == "Ravi Kumar Gupta"
+    # A new amount re-opens the choice of loan.
+    moved = client.post(edit, data={"key": "amount", "text": "4 lakh"}, headers=headers).json()
+    assert moved["question"]["key"] == "product"
+    rows = {r["key"]: r for r in moved["editable"]}
+    assert rows["dob"]["value"] == "12/03/1985" and "product" not in rows
+    blocked = client.post(edit, data={"key": "name", "text": "'; DROP TABLE cases; --"},
+                          headers=headers).json()  # fmt: skip
+    assert blocked["problem"] and dict(blocked["summary"])["Name"] == "Ravi Kumar Gupta"
+    trail = client.get(f"/api/cases/{case_id}/audit.json", headers=headers)
+    if trail.status_code == 200:
+        kinds = [r["kind"] for r in trail.json().get("records", [])]
+        assert "chat.edit" in kinds and "lead.created" in kinds

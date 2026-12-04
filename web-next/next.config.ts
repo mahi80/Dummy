@@ -13,7 +13,8 @@ const config: NextConfig = {
       { source: "/api/:path*", destination: `${backend}/api/:path*` },
       { source: "/auth/:path*", destination: `${backend}/auth/:path*` },
       { source: "/documents/:path*", destination: `${backend}/documents/:path*` },
-      { source: "/privacy", destination: `${backend}/privacy` },
+      // The older console's "Sign out" form posts here; the API clears the session.
+      { source: "/logout", destination: `${backend}/logout` },
     ];
   },
   async headers() {

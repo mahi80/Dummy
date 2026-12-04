@@ -162,6 +162,15 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
             status_code=status,
         )
 
+    def bounce(request: Request, error: str) -> Response:
+        """Back to the sign-in page with the reason, which both front ends show.
+
+        The Google steps are reached through the app's own origin, so the app's sign-in
+        page (not the console's plain one) says what went wrong.
+        """
+        role = request.session.get(SESSION_ROLE) or APPLICANT
+        return RedirectResponse(f"/login?role={role}&error={quote(error)}", status_code=303)
+
     def callback_url(request: Request) -> str:
         # Behind a hosting proxy the app sees plain HTTP, so prefer the declared public URL.
         if settings.public_url:
@@ -169,7 +178,8 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
         return str(request.url_for("auth_callback"))
 
     @router.get("/login")
-    async def login(request: Request, next: str | None = None, role: str | None = None):
+    async def login(request: Request, next: str | None = None, role: str | None = None,
+                    error: str | None = None):  # fmt: skip
         if current_user(request):
             return RedirectResponse(safe_next(next), status_code=303)
         if next:
@@ -178,7 +188,7 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
                 request.session[SESSION_ROLE] = APPLICANT
         if role in ROLES:
             request.session[SESSION_ROLE] = role
-        return login_page(request)
+        return login_page(request, error[:300] if error else None)
 
     @router.get("/privacy")
     async def privacy(request: Request):
@@ -198,36 +208,35 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
     async def auth_google(request: Request, role: str = APPLICANT):
         request.session[SESSION_ROLE] = role if role in ROLES else APPLICANT
         if google is None:
-            return login_page(request, "Google sign-in is not set up on this server.", 503)
+            return bounce(request, "Google sign-in is not set up on this server.")
         try:
             return await google.authorize_redirect(
                 request, callback_url(request), prompt="select_account"
             )
         except Exception:
-            return login_page(request, "Google could not be reached. Try again in a moment.", 502)
+            return bounce(request, "Google could not be reached. Try again in a moment.")
 
     @router.get("/auth/callback", name="auth_callback")
     async def auth_callback(request: Request):
         if google is None:
-            return login_page(request, "Google sign-in is not set up on this server.", 503)
+            return bounce(request, "Google sign-in is not set up on this server.")
         try:
             token = await google.authorize_access_token(request)
         except OAuthError as exc:
-            return login_page(request, f"Google sign-in did not complete: {exc.error}.", 400)
+            return bounce(request, f"Google sign-in did not complete: {exc.error}.")
         except Exception:
-            return login_page(request, "Google could not be reached. Try again in a moment.", 502)
+            return bounce(request, "Google could not be reached. Try again in a moment.")
         info = token.get("userinfo") or {}
         email = str(info.get("email") or "").lower()
         if not email or info.get("email_verified") is not True:
-            return login_page(request, "That Google account has no verified email address.", 403)
+            return bounce(request, "That Google account has no verified email address.")
         domain = email.rsplit("@", 1)[-1]
         if settings.allowed_domains and domain not in settings.allowed_domains:
-            return login_page(request, f"Accounts from {domain} cannot sign in here.", 403)
+            return bounce(request, f"Accounts from {domain} cannot sign in here.")
         role = request.session.get(SESSION_ROLE) or APPLICANT
         if role == UNDERWRITER and settings.underwriters and email not in settings.underwriters:
-            return login_page(
-                request, f"{email} is not on this bank's underwriter list. Apply as a customer, "
-                "or ask an administrator to add you.", 403)  # fmt: skip
+            return bounce(request, f"{email} is not on this bank's underwriter list. Sign in as an "
+                          "applicant, or ask an administrator to add you.")  # fmt: skip
         target = _sign_in(
             request,
             {

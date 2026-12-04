@@ -134,6 +134,14 @@ def google_round_trip(client: TestClient, role: str = "underwriter"):
     return client.get(f"{back.path}?{back.query}")
 
 
+def _refused(client, response, reason: str) -> bool:
+    """Turned back to the sign-in page, which shows the reason; nobody is signed in."""
+    where = response.headers.get("location", "")
+    assert response.status_code == 303 and where.startswith("/login?"), (response.status_code,
+                                                                          where)  # fmt: skip
+    return reason in client.get(where).text
+
+
 def test_the_sign_in_page_offers_google_and_no_demo_sign_in(google_settings):
     with TestClient(create_web_app(google_settings), follow_redirects=False) as client:
         page = client.get("/login").text
@@ -188,7 +196,7 @@ def test_an_unverified_email_is_turned_away(google_settings, google):
     google.person = google.person | {"email_verified": False}
     with TestClient(create_web_app(google_settings), follow_redirects=False) as client:
         response = google_round_trip(client)
-        assert response.status_code == 403 and "no verified email" in response.text
+        assert _refused(client, response, "no verified email")
         assert client.get("/").status_code == 303
 
 
@@ -197,15 +205,14 @@ def test_sign_in_can_be_narrowed_to_named_domains(google_settings):
     with TestClient(create_web_app(narrowed), follow_redirects=False) as client:
         assert "from bank.example" in client.get("/login").text
         response = google_round_trip(client)
-        assert response.status_code == 403
-        assert "Accounts from example.com cannot sign in here" in response.text
+        assert _refused(client, response, "Accounts from example.com cannot sign in here")
 
 
 def test_a_forged_callback_is_rejected(google_settings):
     with TestClient(create_web_app(google_settings), follow_redirects=False) as client:
         client.get("/auth/google")
         forged = client.get("/auth/callback?code=stolen&state=not-the-state-we-sent")
-        assert forged.status_code == 400 and "did not complete" in forged.text
+        assert _refused(client, forged, "did not complete")
         assert client.get("/").status_code == 303
 
 
@@ -214,7 +221,7 @@ def test_google_mode_without_a_client_says_so_and_offers_no_way_in(settings):
     with TestClient(create_web_app(unconfigured), follow_redirects=False) as client:
         page = client.get("/login").text
         assert "Google sign-in is not set up yet" in page and "GOOGLE_CLIENT_ID" in page
-        assert client.get("/auth/google").status_code == 503
+        assert _refused(client, client.get("/auth/google"), "not set up on this server")
 
 
 def test_a_google_applicant_lands_on_their_applications_and_cannot_open_the_desk(google_settings):
@@ -230,4 +237,4 @@ def test_an_underwriter_list_keeps_other_google_accounts_off_the_desk(google_set
     listed = replace(google_settings, underwriters=("someone.else@example.com",))
     with TestClient(create_web_app(listed), follow_redirects=False) as client:
         refused = google_round_trip(client, role="underwriter")
-        assert refused.status_code == 403 and "underwriter list" in refused.text
+        assert _refused(client, refused, "underwriter list")

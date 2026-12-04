@@ -119,17 +119,17 @@ def test_business_documents_pass_their_check_and_a_faulty_one_fails(kind):
 # --- the whole journey, through the chat ------------------------------------------------
 
 CHATS = {
-    "sme": (("sme", "working capital for raw material stock", "15 lakh", "sme-working-capital",
-             "Anil Mehta", "9876543210",
-               "farmer@example.com", "{pan}", "Sehore", "Mehta Packaging Works", "1.2 crore"),
+    "sme": (("Anil Mehta", "12/03/1985", "male", "9876543210", "farmer@example.com", "sme",
+             "working capital for raw material stock", "15 lakh", "sme-working-capital",
+             "{pan}", "Sehore", "Mehta Packaging Works", "1.2 crore"),
             ("pan_card", "aadhaar_card", "gst_return", "udyam_certificate")),
-    "kirana": (("kirana", "restock for diwali", "3 lakh", "kirana-working-capital", "Ravi Gupta",
-                "9876543210",
-               "farmer@example.com", "{pan}", "Sehore", "Gupta General Store", "2.5 lakh"),
+    "kirana": (("Ravi Gupta", "12/03/1985", "male", "9876543210", "farmer@example.com",
+                "kirana", "restock for diwali", "3 lakh", "kirana-working-capital",
+                "{pan}", "Sehore", "Gupta General Store", "2.5 lakh"),
                ("pan_card", "aadhaar_card", "udyam_certificate")),
-    "dairy": (("dairy_poultry", "feed and fodder for my cows", "1.5 lakh", "dairy-poultry",
-               "Sunita Yadav", "9876543210",
-               "farmer@example.com", "{pan}", "Sehore", "cows", "8"),
+    "dairy": (("Sunita Yadav", "05/08/1979", "female", "9876543210", "farmer@example.com",
+               "dairy_poultry", "feed and fodder for my cows", "1.5 lakh", "dairy-poultry",
+               "{pan}", "Sehore", "cows", "8"),
               ("pan_card", "aadhaar_card", "milk_society_passbook")),
 }  # fmt: skip
 
@@ -142,7 +142,7 @@ def web(settings):
 
 def _apply(client, which: str, pan: str, faulty: tuple[str, ...] = ()) -> str:
     answers, documents = CHATS[which]
-    _sign_in(client, answers[4], "applicant")
+    _sign_in(client, answers[0], "applicant")
     url = client.post("/apply/new").headers["location"]
     for text in answers:
         html = client.post(url + "/say", data={"text": text.format(pan=pan)}).text

@@ -47,19 +47,33 @@ def test_the_recommender_suggests_the_tractor_loan_for_a_tractor_and_says_why():
 
 async def test_the_scripted_chat_asks_one_thing_at_a_time_and_checks_every_answer():
     intake, draft = Intake(ACTIVE), {"answers": {}, "uploads": {}}
-    assert intake.next_field(draft).key == "sector"
-    for text in ("crop_farming", "tractor for my farm", "6 lakh"):
-        result = await intake.handle(draft, text)
-        assert result["problem"] is None, (text, result)
+    # Who the applicant is comes first.
+    assert [f.key for f in intake.fields(draft)][:5] == ["name", "dob", "gender", "mobile", "email"]
+    bad = await intake.handle(draft, "R")
+    assert "full name" in bad["problem"]
+    # Said early, kept, not asked again: the question about the name still stands.
+    early = await intake.handle(draft, "I need 6 lakh for a tractor on my farm")
+    assert early["problem"] is None and "Noted" in early["said"][0]
+    assert draft["answers"]["amount"] == 600_000 and draft["answers"]["sector"] == "crop_farming"
+    assert intake.next_field(draft).key == "name"
+    assert (await intake.handle(draft, "Ramesh Patel"))["problem"] is None
+    assert "18 to 75" in (await intake.handle(draft, "01/01/2015"))["problem"]
+    assert "day, month and year" in (await intake.handle(draft, "soon"))["problem"]
+    for text in ("12 March 1985", "Male", "98765 43210"):
+        assert (await intake.handle(draft, text))["problem"] is None, text
+    assert not draft.get("lead_at")
+    said = (await intake.handle(draft, "ramesh@example.com"))["said"]
+    assert draft.get("lead_at") and "details are saved" in said[-1]
+    assert draft["answers"]["dob"] == "1985-03-12" and draft["answers"]["age"] >= 40
+    # Then the loan: the line of work and amount said earlier are not asked again, and a
+    # loan is only suggested once every earlier answer is in.
+    assert intake.next_field(draft).key == "purpose"
+    assert (await intake.handle(draft, "tractor for my farm"))["problem"] is None
     question = intake.question(draft)
     assert question["key"] == "product"
     assert question["recommendations"][0]["product"] == "tractor-loan"
     assert "I suggest the Tractor and farm equipment loan" in intake.question_text(draft)
     await intake.handle(draft, "tractor-loan")
-    bad = await intake.handle(draft, "R")
-    assert "full name" in bad["problem"]
-    for text in ("Ramesh Patel", "98765 43210", "ramesh@example.com"):
-        assert (await intake.handle(draft, text))["problem"] is None
     assert "five letters" in (await intake.handle(draft, "12345"))["problem"]
     for text in ("bbbpb2222b", "Sehore", "Mahindra 575 DI", "7,80,000", "6 acres"):
         assert (await intake.handle(draft, text))["problem"] is None, text
@@ -73,6 +87,8 @@ async def test_the_scripted_chat_asks_one_thing_at_a_time_and_checks_every_answe
     app = intake.application(draft)
     assert app["product"] == "tractor-loan" and app["asset_price"] == 780_000
     assert app["applicant"]["state"] == "Madhya Pradesh" and app["interactive"]
+    assert app["applicant"]["gender"] == "male" and app["applicant"]["dob"] == "1985-03-12"
+    assert ("Gender", "Male") in intake.summary(draft)
 
 
 async def test_a_question_mid_chat_is_passed_on_to_be_answered_not_taken_as_an_answer():
@@ -213,8 +229,8 @@ def web(settings):
 
 def _tractor_application(client, *, faulty_quote: bool) -> str:
     url = client.post("/apply/new").headers["location"]
-    answers = ("crop_farming", "buy a tractor", "6 lakh", "tractor-loan", "Ramesh Patel",
-               "9876543210", "farmer@example.com", "BBBPB2222B", "Sehore",
+    answers = ("Ramesh Patel", "12/03/1985", "male", "9876543210", "farmer@example.com",
+               "crop_farming", "buy a tractor", "6 lakh", "tractor-loan", "BBBPB2222B", "Sehore",
                "Mahindra 575 DI", "780000", "6")  # fmt: skip
     for text in answers:
         html = client.post(url + "/say", data={"text": text}).text

@@ -6,6 +6,7 @@ import { ArrowLeft, Clock3, FileUp, HelpCircle, RefreshCw, Send, ShieldAlert } f
 import { Message, Working, type Msg } from "@/components/chat/message";
 import { IntakeComposer } from "@/components/chat/composer";
 import { OfferCard } from "@/components/chat/offer-card";
+import { AnswersPanel } from "@/components/chat/answers-panel";
 import { JourneyLine } from "@/components/journey-line";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,6 +43,20 @@ export default function ChatPage({ params }: { params: Promise<{ id: string }> }
       }
     } catch (e) {
       setProblem(e instanceof Error ? e.message : "That did not go through. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Correct one answer; returns the problem to show beside it, if any. */
+  async function edit(key: string, text: string): Promise<string | null> {
+    setBusy(true);
+    try {
+      const next = await post(`/api/apply/${id}/edit`, { key, text });
+      await mutate(next, { revalidate: false });
+      return next.problem ?? null;
+    } catch (e) {
+      return e instanceof Error ? e.message : "That did not go through. Try again.";
     } finally {
       setBusy(false);
     }
@@ -122,20 +137,15 @@ export default function ChatPage({ params }: { params: Promise<{ id: string }> }
         {step !== "intake" && !data.read_only && <AskBox onAsk={(q) => act("ask", { question: q })} busy={busy} />}
       </div>
 
-      <aside className="hidden lg:block">
-        <div className="sticky top-24 space-y-4">
+      <aside>
+        <div className="space-y-4 lg:sticky lg:top-24">
           {data.summary?.length > 0 && (
-            <div className="rounded-2xl border border-line bg-paper p-5">
-              <h2 className="font-display font-bold">Your answers</h2>
-              <dl className="mt-3 space-y-2.5 text-sm">
-                {data.summary.map(([k, v]: [string, string]) => (
-                  <div key={k}>
-                    <dt className="text-xs text-muted">{k}</dt>
-                    <dd className="font-semibold">{v}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
+            <AnswersPanel
+              rows={data.editable}
+              summary={data.summary}
+              busy={busy}
+              onEdit={step === "intake" && !data.read_only ? edit : undefined}
+            />
           )}
           <div className="rounded-2xl bg-sky p-5 text-sm">
             <HelpCircle className="size-5 text-sky-dark" />

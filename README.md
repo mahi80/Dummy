@@ -427,6 +427,31 @@ mobile, email, ...) are masked as `⟦NAME-A⟧`, `⟦PAN-A⟧` and so on before
 call and unmasked in the reply. The details are in
 [docs/AGENT_CONTROLS.md](docs/AGENT_CONTROLS.md#3a-guardrails-on-what-users-send-and-what-a-model-says).
 
+### The order of questions, and correcting answers
+
+The chat asks who the applicant is first: name, date of birth (the age is worked
+out from it; 18 to 75), gender, mobile and email. With those a **lead** is recorded
+(`lead.created`). Then the line of work, purpose and amount, and only then does it
+suggest a loan; then PAN, district, the product's questions, documents and consent.
+
+Anything said ahead of its question ("I need 3 lakh for my kirana shop" while giving
+a name, or the first thing said to Saathi) is kept at once and shown in *Your
+answers*; it is not asked again. Every answer there has **Edit**, so a mistake
+(for example a misheard date or a misread document) can be corrected before the
+application is sent. The new value passes the same checks and the guardrails, a
+change to the line of work, purpose or amount re-opens the choice of loan, and
+each correction is on the audit trail (`chat.edit`, old and new value).
+
+### Demo kit
+
+[`/demo`](https://agrisim-6wwb.onrender.com/demo), linked from the sign-in page and
+the applicant's header, needs no sign-in. It lists eight synthetic people (six who
+are approved straight away, one for an underwriter, one declined) with every answer
+the chat asks, each with a copy button, and their documents as PDFs, each also with
+one detail changed. *Download everything* gives a zip with the documents, a
+`people.csv` and a README. The documents are drawn from the same answers, date of
+birth and gender included, so they match what is typed.
+
 ### The mobile number and email
 
 The chat asks for a mobile number (any 10 digits work in this demo; nothing is
