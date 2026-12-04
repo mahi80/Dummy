@@ -21,9 +21,12 @@
 
 name: agrisim
 
+# Every application service runs the same image. Only the service bus builds it:
+# with a build on each service, newer Docker builds them all at once and the
+# identical tags collide ("image agrisim:local already exists").
 x-app: &app
-  build: .
   image: agrisim:local
+  pull_policy: never
   restart: unless-stopped
 
 # If Docker injects proxy settings into containers, calls between these services
@@ -70,6 +73,7 @@ services:
   # The simulated enterprise service bus, with the synthetic systems of truth behind it.
   esb:
     <<: *app
+    build: .
     command: ["agrisim", "serve", "esb"]
     environment:
       AGRISIM_BUS_LATENCY_MS: ${AGRISIM_BUS_LATENCY_MS:-300}
