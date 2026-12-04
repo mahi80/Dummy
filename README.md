@@ -271,12 +271,22 @@ your own machine and wrong anywhere else.
 3. Copy `.env.example` to `.env` and fill in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 4. `docker compose up` again.
 
-While the Google app is in *Testing*, only the test users you list there can sign
-in. To open it to any Google account, publish it: Google first wants a home page
-address and a privacy policy address on the *Branding* page. Once the console is
-deployed, those are `https://<your-service>.onrender.com/login` and
-`https://<your-service>.onrender.com/privacy`. Until Google has verified the app, it
-caps sign-ins at 100 accounts.
+Google shows a client secret once, when the client is created. Download the JSON
+then. If it is lost, add a new secret on the client's page.
+
+The console asks Google for the basic sign-in details only (`openid email profile`).
+[Google's publishing rules](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview)
+treat that case leniently: while the project is in *Testing*, any Google account can
+still sign in, not only the test users you list, and Google may show a notice that
+the app is in testing. So the test-user list does not decide who gets in;
+`AGRISIM_ALLOWED_DOMAINS` and `AGRISIM_UNDERWRITERS` below do. Google's limit of 100
+users is for apps that ask for sensitive or restricted data, which this one does not.
+
+To move out of *Testing*, publish the app. The *Publish app* button stays off until
+the *Branding* page has a home page address and a privacy policy address. Once the
+console is deployed, those are `https://<your-service>.onrender.com/login` and
+`https://<your-service>.onrender.com/privacy`. Google shows the app's name and logo
+on its own sign-in screen only after it has verified them.
 
 | Setting | Effect |
 |---|---|
