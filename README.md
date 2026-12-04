@@ -31,7 +31,7 @@ servers**, and the MCP servers reach the bank only through a simulated
 **enterprise service bus** with simulated **systems of truth** behind it. Every
 customer, loan, score and policy here is synthetic.
 
-https://github.com/user-attachments/assets/d4bc2544-5585-4dd6-89f7-f781fc77c1d4
+https://github.com/user-attachments/assets/b5ad1ceb-7a3f-423d-87c3-d6676eb4cb21
 
 *A three-minute narrated walkthrough, with sound: the chat, the six products, GST and
 Udyam checks, and the underwriter's desk. The script is in
