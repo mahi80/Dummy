@@ -496,7 +496,7 @@ and pick this repository.
 | `AGRISIM_UNDERWRITERS` | The emails that may sign in as underwriters, comma-separated. Any Google account may apply. |
 | `AGRISIM_CONTACT_EMAIL` | Optional, shown on the privacy page |
 
-In the Google client, add `https://agrisim.onrender.com/auth/callback` as a
+In the Google client, add `https://<your app>.onrender.com/auth/callback` (this deploy: `https://agrisim-6wwb.onrender.com`) as a
 redirect URI, and publish the consent screen (*Audience > Publish app*) so any
 Google account can sign in, not only test users. If Render gives a service another
 address, change `AGRISIM_PUBLIC_URL` on `agrisim-api` and `AGRISIM_API_URL` on

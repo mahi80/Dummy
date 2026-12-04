@@ -54,7 +54,7 @@ services:
         value: agrisim
       # People reach the console through the app, so Google returns them to the app.
       - key: AGRISIM_PUBLIC_URL
-        value: https://agrisim.onrender.com
+        value: https://agrisim-6wwb.onrender.com
       # Google sign-in only: no demo sign-in on a public site.
       - key: AGRISIM_AUTH
         value: google
