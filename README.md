@@ -72,32 +72,85 @@ loan monitoring after disbursal.
 
 ## Architecture
 
+### How the pieces fit
+
 ```mermaid
 flowchart LR
     people(["Applicant and underwriter"])
-    next["App: Next.js, Tailwind, shadcn/ui"]
-    console["Console and JSON API: FastAPI"]
-    journey["Journey: LangGraph graph, rule engine, tool gateway"]
-    mcp["Six MCP servers"]
-    bus["Enterprise service bus"]
-    sot["Simulated systems of truth"]
-    pg[("PostgreSQL with pgvector")]
-    mongo[("MongoDB: rules")]
-    files[("Files: PDFs")]
-    guard["Guardrails: NeMo rails, PII masking"]
-    llm(["Language model (optional)"])
+    app["<b>App</b> (Next.js)<br/>chat, Saathi voice assistant,<br/>underwriter desk"]
+    guard["<b>Guardrails</b> (NeMo)<br/>blocks prompt injection, SQL,<br/>other people's data, off-topic asks"]
+    api["<b>API</b> (FastAPI)<br/>every page and action"]
+    journey["<b>Journey</b> (LangGraph)<br/>the fixed steps of a loan,<br/>shown below"]
+    rules[("<b>Rules</b> (MongoDB)<br/>scorecard, limits, pricing,<br/>which documents to ask for")]
+    pii["<b>PII masking</b><br/>name, PAN, Aadhaar, phone, email<br/>become NAME-A, PAN-A ... before<br/>any model sees them, and back after"]
+    llm(["<b>Language model</b> (optional)<br/>reads free text and documents,<br/>words messages; never decides"])
+    gateway["<b>Tool gateway</b><br/>checks consent, gives agents<br/>read-only tools, retries,<br/>writes every call to the audit log"]
+    mcp["<b>Six MCP servers</b><br/>one per family of bank systems,<br/>shown below"]
+    bus["<b>Service bus</b><br/>who may call which system"]
+    sot["<b>Bank systems</b> (simulated)<br/>core banking, loans, KYC,<br/>credit bureau, land, GST"]
+    pg[("<b>PostgreSQL</b><br/>cases, consent, audit log,<br/>policy search")]
 
-    people --> next --> console --> journey --> mcp --> bus --> sot
-    console --> guard
+    people --> app --> guard --> api --> journey
+    journey --> rules
+    journey --> pii --> llm
+    journey --> gateway --> mcp --> bus --> sot
     journey -.-> pg
-    journey -.-> mongo
-    journey -.-> files
-    guard -.-> llm
 ```
 
-The journey never calls a bank system directly: a gateway checks consent, limits agents
-to read-only tools, retries, and writes every attempt to the audit log.
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the full picture.
+### The journey, step by step
+
+Each box is a LangGraph node. Dashed lines show which MCP server a step calls.
+Rounded boxes wait for a person.
+
+```mermaid
+flowchart TD
+    intake(["<b>Intake</b><br/>chat asks who you are, then what you need;<br/>suggests a loan. Model reads free text, masked"])
+    onboard["<b>Onboard</b><br/>find or open the customer record"]
+    kyc["<b>KYC</b><br/>check identity and watchlists"]
+    bank["<b>Bank data</b><br/>money in each month, loans already held"]
+    bureau["<b>Credit report</b><br/>score and 24 months of payments"]
+    agri["<b>Farm data</b><br/>land, crops sown, finance per acre"]
+    biz["<b>Business data</b><br/>GST returns, Udyam registration"]
+    docs["<b>Check documents</b><br/>read each upload, compare with answers.<br/>Model reads them, masked"]
+    tailor["<b>Tailor</b><br/>fit repayments to when money comes in"]
+    decide{"<b>Decide</b><br/>rule engine scores it:<br/>not the AI"}
+    request(["<b>Ask for documents</b><br/>a missing record? ask the applicant"])
+    memo["<b>Credit memo</b><br/>summary for the underwriter.<br/>Model words it, masked, figures checked"]
+    review(["<b>Underwriter</b><br/>approve, change amount, or reject"])
+    offer["<b>Offer</b><br/>Key Fact Statement, emailed"]
+    accept(["<b>Applicant accepts</b>"])
+    book["<b>Book and pay</b><br/>loan booked, money paid out"]
+    decline["<b>Decline</b><br/>with the reasons"]
+
+    intake --> onboard --> kyc --> bank & bureau & agri & biz & docs --> tailor --> decide
+    decide -- clean file --> offer
+    decide -- needs a person --> request --> memo --> review
+    decide -- fails a rule --> decline
+    review -- approve --> offer
+    review -- reject --> decline
+    offer --> accept --> book
+
+    subgraph servers ["Six MCP servers"]
+        s1["<b>customer-kyc</b><br/>central KYC, watchlists"]
+        s2["<b>core-banking</b><br/>customers, accounts, payouts"]
+        s3["<b>credit-data</b><br/>credit bureau report"]
+        s4["<b>agri-data</b><br/>land and crop records"]
+        s5["<b>business-data</b><br/>GST and Udyam"]
+        s6["<b>loan-system</b><br/>books the loan"]
+    end
+    onboard -.-> s2
+    kyc -.-> s1
+    bank -.-> s2
+    bureau -.-> s3
+    agri -.-> s4
+    biz -.-> s5
+    book -.-> s6
+    book -.-> s2
+```
+
+The decision, the score, the limit and the price come from the rules, never from a
+model. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has more detail, and
+[docs/AGENT_CONTROLS.md](docs/AGENT_CONTROLS.md) the controls on each tool.
 
 ## Why these tools
 
