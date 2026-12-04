@@ -126,9 +126,11 @@ stateDiagram-v2
   engine. Only `book_and_disburse` calls the two tools that write.
 - **Pauses are LangGraph interrupts.** The graph state is checkpointed in
   PostgreSQL, so a paused case survives a restart and can be resumed by a different
-  process. The step before each pause does the side effects (set the status, write
-  the audit record); the pausing step itself only waits, because LangGraph runs a
-  step again from its top when it resumes.
+  process. The step before each pause does the side effects (write the audit record,
+  store the memo or the offer); the pausing step itself only waits, because LangGraph
+  runs a step again from its top when it resumes. The case record takes its waiting
+  status last, once the pause is saved, so a page never shows "waiting for you"
+  before there is something to answer.
 - **Scripted cases skip the applicant's pauses.** A case started from the desk has
   no live applicant, so it goes from `decide` straight to the memo and treats the
   offer as accepted or refused according to the application. A case started from the

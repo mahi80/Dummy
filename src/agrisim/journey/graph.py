@@ -327,7 +327,9 @@ def build_graph(deps: Deps, checkpointer: Any):
         )
         if not requests:
             return {"requests": []}
-        await store.update_case(case_id, status=NEEDS_DOCUMENTS)
+        # The case record takes its waiting status only once the pause is saved: the
+        # runner does that after the graph stops. Set here, a page could show "waiting
+        # for you" a moment before there is anything to answer.
         await store.audit(
             case_id,
             "documents.requested",
@@ -377,7 +379,6 @@ def build_graph(deps: Deps, checkpointer: Any):
         case_id = state["case_id"]
         memo = await deps.memo.draft(state, today)
         doc = await save_pdf(case_id, "credit_memo", {**state, "memo": memo}, essential=False)
-        await store.update_case(case_id, status=NEEDS_REVIEW)
         codes = [r["code"] for r in state["decision"]["reasons"] if r["kind"] != "info"]
         await note(case_id, "Waiting for an underwriter", "review.requested", reasons=codes)
         return {"memo": memo, "status": NEEDS_REVIEW, "documents": [doc] if doc else []}
@@ -420,7 +421,6 @@ def build_graph(deps: Deps, checkpointer: Any):
         # so the step does not go on without it.
         doc = await save_pdf(case_id, "kfs", {**state, "offer": offer}, essential=True)
         if app.get("interactive"):
-            await store.update_case(case_id, status=OFFER_MADE)
             await store.audit(
                 case_id,
                 "offer.made",

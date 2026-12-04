@@ -416,7 +416,11 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         trail = await store.audit_trail(case_id)
         state = await platform.runner.state(case_id)
         decision = state.get("decision")
-        resting = case["status"] != RUNNING
+        # "Needs review" with no pause to answer means the two were read a moment
+        # apart, so the page keeps asking instead of resting without its decision form.
+        resting = case["status"] != RUNNING and not (
+            case["status"] == NEEDS_REVIEW and not state["waiting"]
+        )
         bus_records: list[dict] | None = None
         if resting:
             try:
@@ -605,7 +609,9 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             "state": state,
             "thread": view.chat_thread(case, state, trail, documents),
             "stations": view.stations(case, trail),
-            # What the applicant can do now. The status and the pause must agree.
+            # What the applicant can do now. A form shows only when the status and the
+            # pause agree. If the two are read a moment apart and disagree, the page
+            # says it is working and asks again, instead of coming to rest with no form.
             "step": (
                 "documents"
                 if status == NEEDS_DOCUMENTS and waiting_on == "documents"
@@ -614,7 +620,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
                 else "failed"
                 if status == "failed"
                 else "working"
-                if status == RUNNING
+                if status in (RUNNING, NEEDS_DOCUMENTS, OFFER_MADE)
                 else "officer"
                 if status == NEEDS_REVIEW
                 else "done"

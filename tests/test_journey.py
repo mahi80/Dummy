@@ -201,3 +201,41 @@ async def test_the_bus_and_the_audit_trail_agree_on_what_was_called(platform, ap
     bus_calls = await platform.sim.bus_audit(case_id)
     assert len(tool_calls) == len(bus_calls) == 11
     assert {call["case_id"] for call in bus_calls} == {case_id}
+
+
+async def test_a_waiting_status_never_shows_before_its_pause_is_saved(platform, applications):
+    """Pages read a case's status and its pause separately, so the status must come second.
+
+    Otherwise a page can find "waiting for you" with nothing yet to answer, and come
+    to rest without its form.
+    """
+    waits_for = {"needs_documents": "documents", "needs_review": "review", "offer_made": "offer"}
+    store, runner = platform.store, platform.runner
+    update_case, move_case = store.update_case, store.move_case
+    seen: list[tuple[str, str | None]] = []
+
+    async def watch(case_id: str, status: str | None) -> None:
+        if status in waits_for:
+            seen.append((status, (await runner.state(case_id))["waiting_on"]))
+
+    async def watched_update(case_id, **fields):
+        await watch(case_id, fields.get("status"))
+        return await update_case(case_id, **fields)
+
+    async def watched_move(case_id, expect, to):
+        await watch(case_id, to)
+        return await move_case(case_id, expect, to)
+
+    store.update_case, store.move_case = watched_update, watched_move
+
+    # A chat application that passes through all three pauses.
+    by_chat = applications["rail-down"] | {"interactive": True, "accepts_offer": None}
+    case_id = await runner.open_case(by_chat, created_by="test")
+    await runner.run(case_id)
+    answer = await runner.prepare_documents(case_id, supplied={"land_record": None})
+    await runner.resume(case_id, answer)
+    await runner.review(case_id, action="approve", officer=OFFICER, amount=30_000, note="Seen")
+    await runner.resume(case_id, await runner.prepare_offer_answer(case_id, accept=True))
+
+    assert (await store.get_case(case_id))["status"] == "disbursed"
+    assert seen == [(status, who) for status, who in waits_for.items()], seen
