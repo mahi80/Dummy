@@ -33,7 +33,8 @@ customer, loan, score and policy here is synthetic.
 
 https://github.com/user-attachments/assets/d4bc2544-5585-4dd6-89f7-f781fc77c1d4
 
-*A two-minute narrated walkthrough, with sound. The script is in
+*A three-minute narrated walkthrough, with sound: the chat, the six products, GST and
+Udyam checks, and the underwriter's desk. The script is in
 [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md), and the file itself is
 [docs/walkthrough.mp4](docs/walkthrough.mp4?raw=true).*
 
@@ -44,7 +45,7 @@ flowchart LR
     people(["Applicant and underwriter"])
     console["Console: FastAPI, Jinja, HTMX"]
     journey["Journey: LangGraph graph, rule engine, tool gateway"]
-    mcp["Five MCP servers"]
+    mcp["Six MCP servers"]
     bus["Enterprise service bus"]
     sot["Simulated systems of truth"]
     pg[("PostgreSQL with pgvector")]
@@ -100,8 +101,8 @@ cd agriSimulation
 docker compose up --build
 ```
 
-Open <http://localhost:8000>. That starts nine containers: PostgreSQL with
-pgvector, MongoDB Community Server, the service bus, five MCP servers and the
+Open <http://localhost:8000>. That starts ten containers: PostgreSQL with
+pgvector, MongoDB Community Server, the service bus, six MCP servers and the
 console. The first start downloads the two database images and builds the
 application image, so allow it a few minutes.
 
@@ -113,6 +114,17 @@ application image, so allow it a few minutes.
 | `localhost:27020` | MongoDB (database `agrisim`, no password) |
 
 `docker compose down` stops it. `docker compose down --volumes` also deletes the data.
+
+To update a clone you already have:
+
+```bash
+git fetch origin && git reset --hard origin/main   # discards local edits
+docker compose build esb && docker compose up -d
+```
+
+`git pull` also works unless your clone predates 4 December 2026, when the
+history was rewritten. The business-data MCP server listens on port 9106 inside
+the stack.
 
 ### Databases in Docker, code on your machine
 
@@ -187,7 +199,7 @@ Ubuntu 22.04 ships Python 3.10, which is too old. There, install
 `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[dev]"`.
 `make install` does the same with uv.
 
-`agrisim stack` starts the bus and the five MCP servers as separate local
+`agrisim stack` starts the bus and the six MCP servers as separate local
 processes and the console in front of them, on <http://localhost:8000>. Ctrl-C
 stops all of it. `agrisim web` is the same console with everything in one process.
 Without `--docker-db` or the two addresses above, both keep everything in memory
@@ -235,7 +247,8 @@ for Diwali" and `JJJPJ9999J` gets a cash credit limit, because its sales are ste
 ## How a case travels
 
 ```
-intake -> kyc -> [ bank | bureau | land and crop ] -> decide
+intake -> onboard -> kyc -> [ bank | bureau | land and crop | GST and Udyam | documents ]
+       -> tailor -> decide
 decide -> offer -> acceptance -> book and disburse       green: straight through
 decide -> documents -> memo -> underwriter -> offer ...   amber: people are involved
 decide -> decline                                         a rule stops the loan
@@ -334,8 +347,11 @@ of every call, shown at the bottom of the case page.
 
 ## Rules in MongoDB
 
-Rule sets are documents in `agrisim.rule_sets`. The highest version with
-`status: "active"` is used, and it is read fresh for every decision. To tighten the
+Rule sets are documents in `agrisim.rule_sets`, one product each: `crop-loan`,
+`tractor-loan`, `dairy-poultry`, `sme-working-capital`, `mudra` and
+`kirana-working-capital`. Each carries its offering (what the chat asks, which
+documents, which consents), scorecard, rules, pricing, limit method and
+repayment options. The highest version with `status: "active"` is used, and it is read fresh for every decision. To tighten the
 collateral-free limit without touching code:
 
 ```bash
@@ -419,13 +435,13 @@ src/agrisim/
   world/         the synthetic customers, accounts, land, bureau files
   sot/           simulated systems of truth
   esb/           the service bus and fault injection
-  mcp_servers/   five MCP servers
+  mcp_servers/   six MCP servers
   journey/       gateway, graph, runner, memo, paperwork
-  rules/         rule engine and the bundled rule set
+  rules/         rule engine and the six bundled rule sets
   stores/        PostgreSQL, MongoDB, files, in-memory stand-ins
   documents/     PDFs, policy texts, chunking, embeddings
   web/           console: routes, sign-in, templates, styles
-tests/           206 tests
+tests/           218 tests
 ```
 
 ## Tests

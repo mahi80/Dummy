@@ -40,6 +40,7 @@ flowchart TB
         los["loan-system"]
         credit["credit-data"]
         agri["agri-data"]
+        biz["business-data"]
     end
 
     bus["Enterprise service bus: catalogue, access list, consent, faults"]
@@ -50,6 +51,7 @@ flowchart TB
         s3["KYC registry and watchlists"]
         s4["Credit bureau"]
         s5["Land and crop records"]
+        s6["GST network and Udyam registry"]
     end
 
     postgres[("PostgreSQL with pgvector")]
@@ -62,9 +64,9 @@ flowchart TB
     desk --> graphsteps
     graphsteps --> rules
     graphsteps --> gateway
-    gateway --> kyc & cbs & los & credit & agri
-    kyc & cbs & los & credit & agri --> bus
-    bus --> s1 & s2 & s3 & s4 & s5
+    gateway --> kyc & cbs & los & credit & agri & biz
+    kyc & cbs & los & credit & agri & biz --> bus
+    bus --> s1 & s2 & s3 & s4 & s5 & s6
     rules -. "active rule set" .-> mongo
     graphsteps -. "cases, audit log, checkpoints, policy index" .-> postgres
     graphsteps -. "memo, Key Fact Statement, sanction letter, uploads" .-> files
@@ -183,7 +185,7 @@ What each layer adds:
 |---|---|---|
 | Tool gateway | Consent bound to the case and unexpired; agents limited to read-only tools; a time limit per attempt; retries with backoff for reads; one audit record per attempt | Re-send a write. Booking and payout are retried by the journey step, and the bank keys them by case and by loan. |
 | MCP server | A typed tool with a schema and a description; a `read-only` or `writes` mark; the kind of consent it needs | Retry, cache or decide. It answers only to its own host name. |
-| Service bus | A catalogue of 12 services; an access list so each MCP server reaches only its own family; a required consent header on consent-bound services; its own log of every call | Trust the caller's word about consent beyond the header: the gateway is where consent is checked against the store. |
+| Service bus | A catalogue of 15 services; an access list so each MCP server reaches only its own family; a required consent header on consent-bound services; its own log of every call | Trust the caller's word about consent beyond the header: the gateway is where consent is checked against the store. |
 | System of truth | The record | Know anything about the journey. |
 
 ## Data
@@ -286,7 +288,7 @@ flowchart LR
     subgraph splitout["Docker Compose: split out"]
         direction TB
         web1["web: console and journey"]
-        m1["five MCP server containers"]
+        m1["six MCP server containers"]
         e1["esb"]
         p1[("postgres with pgvector")]
         g1[("mongo")]
