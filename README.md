@@ -104,14 +104,6 @@ to read-only tools, retries, and writes every attempt to the audit log.
 
 The reasoning, and what each replaces, is in [docs/WHY.md](docs/WHY.md).
 
-## Screenshots
-
-| Applicant | Underwriter |
-|---|---|
-| ![Saathi starts an application in Hindi](docs/saathi.jpg) | ![The desk](docs/next-desk.jpg) |
-| ![A document that does not match what was typed](docs/mismatch.jpg) | ![A case, with why it needs a person](docs/next-case.jpg) |
-| ![The guardrails refusing injections](docs/guardrails.jpg) | ![The offer, fitted to the cash flow](docs/next-offer.jpg) |
-
 ## Run it
 
 ```bash
@@ -123,18 +115,9 @@ docker compose up --build
 
 Open <http://localhost:3000> (on WSL too) and pick a person from the **Demo kit**. Other
 ways to run it, Google sign-in, the optional settings and deploying on Render are in
-[docs/RUNNING.md](docs/RUNNING.md).
-
-## More
-
-| Guide | What is in it |
-|---|---|
-| [docs/GUIDE.md](docs/GUIDE.md) | A five-minute tour; what is in the box; how a case travels; the chat, Saathi, guardrails and masking, editing answers, document and photo reading, the demo kit, email; failures; controls; rules |
-| [docs/RUNNING.md](docs/RUNNING.md) | Docker, WSL, without Docker, the Next.js app; Google sign-in; optional models; Render; project layout; tests |
-| [docs/AGENT_CONTROLS.md](docs/AGENT_CONTROLS.md) | Which tools agents may use, hallucination checks, audit and traceability, how exceptions reach a person |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, journey states, a tool call step by step, the data model |
-| [docs/WHY.md](docs/WHY.md) | Why each tool was chosen |
-| [docs/demo-documents](docs/demo-documents) | Ready-made dummy PDFs for every product |
+[docs/RUNNING.md](docs/RUNNING.md); a tour and how each part works, in
+[docs/GUIDE.md](docs/GUIDE.md); the controls on the agents, in
+[docs/AGENT_CONTROLS.md](docs/AGENT_CONTROLS.md).
 
 ## What this is not
 
