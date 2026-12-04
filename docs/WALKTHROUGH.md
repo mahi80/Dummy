@@ -1,11 +1,13 @@
 # Walkthrough video
 
-[`walkthrough.mp4`](walkthrough.mp4) is a two-minute narrated tour of the console
-(1280 x 720, H.264 with AAC sound, about 3.4 MB).
+A two-minute narrated tour of the console. It plays at the top of the
+[README](../README.md). The file is [`walkthrough.mp4`](walkthrough.mp4?raw=true):
+1280 x 720, H.264 with AAC sound, 2 min 11 s, about 4 MB.
 
-The pictures are screenshots of the running console. The voice is synthetic: it was
-made offline with the SVOX Pico speech engine, so it sounds like a machine. To use
-your own voice, read the script below over the same pictures.
+The pictures are screenshots of the running console. The voice is synthetic: the
+script below read by [Kokoro](https://github.com/thewh1teagle/kokoro-onnx), an open
+speech model (Apache 2.0), with its `af_heart` voice, a little slower than its normal
+pace. To use your own voice, read the script over the same pictures.
 
 | Scene | On screen | Narration |
 |---|---|---|
@@ -17,14 +19,17 @@ your own voice, read the script below over the same pictures.
 | 6 | The applicant chat asking for a land record | Applicants can also apply by chat. Here, the land record service is down. The assistant tries three times, then asks the farmer for a land record extract. Whatever she uploads goes to the underwriter, marked as not verified. |
 | 7 | The same chat after approval and payout | Once the underwriter approves, the farmer sees the offer and the Key Fact Statement, accepts, and the money is paid. |
 | 8 | The fault controls on the Systems page | On the systems page, you can break a service on purpose, and watch a case recover on the third try, or go to a person. |
-| 9 | The Rules page | The rules are data in MongoDB. Change a rule set, and the next case is decided under the new version, with no code deployed. |
+| 9 | The Rules page: stored versions and the rules | The rules are data in MongoDB. Change a rule set, and the next case is decided under the new version, with no code deployed. |
 | 10 | How to run it | To run it, use docker compose up, and open localhost, port 8000. The code, the tests, and the architecture notes are in the repository. |
 
-## Showing it in the README
+## How GitHub plays it
 
-GitHub plays a video inside a README only when the file was uploaded through
-GitHub's own editor. A link to a file in the repository opens the file's page,
-which has a player. To get a player in the README itself, edit `README.md` on
-github.com, drag `docs/walkthrough.mp4` into the editor, and commit: GitHub hosts
-the upload and inserts a link that renders as a player. The file is under GitHub's
-10 MB limit for that.
+GitHub does not play a video that is a file in a repository: the file's page only
+offers it as a download. It plays a video in a README when the file was uploaded
+through GitHub's own editor. GitHub then hosts the upload and gives back an address
+that starts with `https://github.com/user-attachments/assets/`, and that address on a
+line of its own becomes a player.
+
+To replace the video, edit `README.md` on github.com, drag the new MP4 into the
+editor, and put the address GitHub inserts where the old one was. GitHub accepts
+videos up to 10 MB this way on a free plan.

@@ -11,10 +11,11 @@ servers**, and the MCP servers reach the bank only through a simulated
 **enterprise service bus** with simulated **systems of truth** behind it. Every
 customer, loan, score and policy here is synthetic.
 
-[![Watch the two-minute narrated walkthrough](docs/walkthrough-poster.jpg)](docs/walkthrough.mp4)
+https://github.com/user-attachments/assets/d4bc2544-5585-4dd6-89f7-f781fc77c1d4
 
-*A two-minute narrated walkthrough (MP4, with sound). Click the picture to open it.
-The script is in [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).*
+*A two-minute narrated walkthrough, with sound. The script is in
+[docs/WALKTHROUGH.md](docs/WALKTHROUGH.md), and the file itself is
+[docs/walkthrough.mp4](docs/walkthrough.mp4?raw=true).*
 
 ## Architecture
 
