@@ -17,7 +17,11 @@ type Person = {
   documents: { kind: string; label: string }[];
 };
 
-const plain = (url: string) => fetch(url, { credentials: "same-origin" }).then((r) => r.json());
+const plain = async (url: string) => {
+  const r = await fetch(url, { credentials: "same-origin" });
+  if (!r.ok) throw new Error(`The demo kit is not available on this server yet (${r.status}).`);
+  return r.json();
+};
 
 function CopyValue({ value }: { value: string }) {
   const [done, setDone] = useState(false);
@@ -85,7 +89,7 @@ function PersonCard({ p }: { p: Person }) {
 }
 
 export default function DemoKit() {
-  const { data } = useSWR<{ people: Person[] }>("/api/demo-kit", plain);
+  const { data, error } = useSWR<{ people: Person[] }>("/api/demo-kit", plain);
   return (
     <div className="min-h-dvh bg-surface">
       <header className="border-b border-line bg-paper">
@@ -113,7 +117,11 @@ export default function DemoKit() {
         </div>
 
         <div className="mt-8 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-          {data?.people.map((p) => <PersonCard key={p.id} p={p} />) ??
+          {error ? (
+            <p role="alert" className="rounded-xl bg-mustard-soft p-5 text-ink md:col-span-2 xl:col-span-3">
+              {error.message} If the server was just updated, try again in a few minutes.
+            </p>
+          ) : data?.people?.map((p) => <PersonCard key={p.id} p={p} />) ??
             Array.from({ length: 6 }, (_, i) => <div key={i} className="h-[560px] animate-pulse rounded-xl bg-paper" />)}
         </div>
 
