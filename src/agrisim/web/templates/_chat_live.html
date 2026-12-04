@@ -52,7 +52,9 @@
       <dt>Interest</dt><dd>{{ offer.annual_rate_pct }}% a year</dd>
       <dt>Processing fee</dt><dd>{{ offer.processing_fee | inr }}</dd>
       <dt>Yearly cost, all in</dt><dd>{{ offer.apr_pct }}%</dd>
-      {% if offer.installment %}
+      {% if offer.revolving %}
+      <dt>Repayment</dt><dd>{{ offer.terms_text | first_upper }}</dd>
+      {% elif offer.installment %}
       <dt>Repayment</dt><dd>{{ offer.installments }} {{ offer.repayment }} of {{ offer.installment | inr }}</dd>
       <dt>First payment</dt><dd>{{ offer.first_due | day }}</dd>
       <dt>Last payment</dt><dd>{{ offer.due_date | day }}</dd>

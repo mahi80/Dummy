@@ -8,7 +8,7 @@
       {% for case in column.cases %}
       <a class="card {{ column.colour }}" id="card-{{ case.case_id }}" href="/cases/{{ case.case_id }}">
         <span class="card-name">{{ case.customer_name or case.customer_id }}</span>
-        <span class="card-ask">{{ case.requested_amount | inr }} for {{ case.crop }}, {{ "%g" | format(case.acres) }} acres</span>
+        <span class="card-ask">{{ case.requested_amount | inr }} {{ purpose(case) }}</span>
         {{ mini(case.stations) }}
         <span class="card-status">{{ status_text(case) }}{% if case.amount %}, {{ case.amount | inr }}{% endif %}</span>
         <span class="card-when">{% if column.key == "needs_you" %}Waiting {{ case.updated_at | since }}{% else %}{{ case.updated_at | ago | capitalize }}{% endif %}</span>

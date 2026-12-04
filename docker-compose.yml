@@ -1,7 +1,7 @@
 # The whole simulation on one machine:
 #
 #   browser -> web console (LangGraph journey + tool gateway)
-#                 -> five MCP servers -> service bus -> simulated systems of truth
+#                 -> six MCP servers -> service bus -> simulated systems of truth
 #              PostgreSQL + pgvector (cases, audit log, checkpoints, policy index)
 #              MongoDB (rule sets)          files volume (PDFs)
 #
@@ -31,7 +31,7 @@ x-app: &app
 
 # If Docker injects proxy settings into containers, calls between these services
 # must still go direct.
-x-direct: &direct "esb,postgres,mongo,mcp-customer-kyc,mcp-core-banking,mcp-loan-system,mcp-credit-data,mcp-agri-data,localhost,127.0.0.1"
+x-direct: &direct "esb,postgres,mongo,mcp-customer-kyc,mcp-core-banking,mcp-loan-system,mcp-credit-data,mcp-agri-data,mcp-business-data,localhost,127.0.0.1"
 
 x-probe: &probe
   interval: 5s
@@ -145,6 +145,17 @@ services:
       <<: *probe
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9105/health', timeout=3)"]
 
+  mcp-business-data:
+    <<: *app
+    command: ["agrisim", "serve", "mcp", "business-data"]
+    environment:
+      <<: *mcp-env
+      AGRISIM_ALLOWED_HOSTS: mcp-business-data
+    depends_on: *needs-esb
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9106/health', timeout=3)"]
+
   # The console: the LangGraph journey, the tool gateway and the HTMX pages.
   web:
     <<: *app
@@ -159,6 +170,7 @@ services:
       AGRISIM_MCP_URL_LOAN_SYSTEM: http://mcp-loan-system:9103/mcp
       AGRISIM_MCP_URL_CREDIT_DATA: http://mcp-credit-data:9104/mcp
       AGRISIM_MCP_URL_AGRI_DATA: http://mcp-agri-data:9105/mcp
+      AGRISIM_MCP_URL_BUSINESS_DATA: http://mcp-business-data:9106/mcp
       AGRISIM_DATABASE_URL: postgresql://agrisim:agrisim@postgres:5432/agrisim
       AGRISIM_MONGO_URL: mongodb://mongo:27017
       AGRISIM_PUBLIC_URL: ${AGRISIM_PUBLIC_URL:-http://localhost:8000}
@@ -197,6 +209,8 @@ services:
       mcp-credit-data:
         condition: service_healthy
       mcp-agri-data:
+        condition: service_healthy
+      mcp-business-data:
         condition: service_healthy
     healthcheck:
       <<: *probe

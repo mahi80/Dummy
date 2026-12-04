@@ -13,6 +13,7 @@ from typing import Any
 
 from fpdf import FPDF
 
+from agrisim.documents import kinds
 from agrisim.documents.pdf import _clean, rupees
 
 SPECIMEN = "SPECIMEN - DUMMY DOCUMENT FOR A LENDING SIMULATION - NOT A REAL RECORD"
@@ -112,5 +113,40 @@ def make(kind: str, application: dict[str, Any], *, faulty: bool = False) -> byt
              ("Customer", name), ("Model", model), ("Ex-showroom", rupees(shown * 0.93)),
              ("Registration and insurance", rupees(shown * 0.07)),
              ("Total price", rupees(shown)), ("Valid until", "31/01/2027")],
+        )  # fmt: skip
+    if kind == "gst_return":
+        turnover = kinds.declared_turnover(application) or 3_000_000
+        shown = round(turnover * 0.55, -3) if faulty else turnover
+        business = application.get("business_name") or f"{name.split()[-1]} Enterprises"
+        state = _digits(seed, 2)
+        return _page(
+            "GST annual return summary (GSTR-3B, last 12 months)",
+            "Goods and Services Tax Network (specimen)",
+            [("Legal name", business), ("GSTIN", f"{state}{pan}1Z{_digits(seed, 1)}"),
+             ("Return period", "Last 12 months"), ("Turnover (12 months)", rupees(shown)),
+             ("Returns filed", "12 of 12"), ("Issued on", date.today().isoformat())],
+        )  # fmt: skip
+    if kind == "udyam_certificate":
+        business = application.get("business_name") or f"{name.split()[-1]} Enterprises"
+        return _page(
+            "Udyam Registration Certificate",
+            "Ministry of Micro, Small and Medium Enterprises (specimen)",
+            [("Udyam registration number", f"UDYAM-MP-{_digits(seed, 2)}-{_digits(seed + 'u', 7)}"),
+             ("Name of enterprise", "Shree Ganesh Traders" if faulty else business),
+             ("Owner", name), ("Type of enterprise", "Micro"),
+             ("Major activity", "Trading" if application.get("product") == "kirana-working-capital"
+              else "Services"),
+             ("Date of registration", "15/06/2021")],
+        )  # fmt: skip
+    if kind == "milk_society_passbook":
+        units = float(application.get("units") or 4)
+        shown = max(1, round(units / 2)) if faulty else units
+        return _page(
+            "Member passbook: milk poured and payments",
+            f"{district} Dugdh Utpadak Sahakari Samiti (specimen)",
+            [("Member", name), ("Society", f"{district} Dugdh Utpadak Sahakari Samiti"),
+             ("Member no", _digits(seed, 5)), ("Animals in milk", f"{shown:g}"),
+             ("Paid in last 12 months", rupees(units * 45_000)),
+             ("Payment cycle", "Every 10 days to bank account")],
         )  # fmt: skip
     raise KeyError(kind)

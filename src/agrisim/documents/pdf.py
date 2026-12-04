@@ -73,14 +73,19 @@ def policy_pdf(doc: dict) -> bytes:
 
 def kfs_pdf(case_id: str, customer: dict, offer: dict) -> bytes:
     pdf = _Doc("Key Fact Statement")
-    pdf.para(f"Case {case_id}. Crop loan for {customer['name']} ({customer['customer_id']}).")
+    product = offer.get("product_name") or "Crop loan"
+    pdf.para(f"Case {case_id}. {product} for {customer['name']} ({customer['customer_id']}).")
     pdf.rows(
         [
             ("Loan amount", rupees(offer["amount"])),
             ("Interest rate", f"{offer['annual_rate_pct']}% a year, fixed"),
             ("Processing fee, one time", rupees(offer["processing_fee"])),
             ("Annual percentage rate (APR)", f"{offer['apr_pct']}%"),
-            ("Repayment", f"{offer['repayment'].capitalize()}, due {offer['due_date']}"),
+            (
+                "Repayment",
+                f"{(offer.get('terms_text') or offer['repayment']).capitalize()}; "
+                f"last payment due {offer['due_date']}",
+            ),
             ("Tenor", f"{offer['tenor_months']} months"),
             ("Paid into", f"Your savings account {customer['account_no']}"),
             ("Security", "None" if not offer.get("security_required") else "Required"),
@@ -105,7 +110,8 @@ def sanction_letter_pdf(
     address = customer["address"]
     pdf.para(f"{customer['name']}\n{address['village']}, {address['district']}, {address['state']}")
     pdf.para(
-        f"We have sanctioned a crop loan of {rupees(offer['amount'])} against your application "
+        f"We have sanctioned a {(offer.get('product_name') or 'crop loan').lower()} of "
+        f"{rupees(offer['amount'])} against your application "
         f"(case {case_id}). The loan account is {loan['loan_id']}."
     )
     pdf.rows(
@@ -113,7 +119,7 @@ def sanction_letter_pdf(
             ("Loan account", loan["loan_id"]),
             ("Amount sanctioned", rupees(offer["amount"])),
             ("Interest rate", f"{offer['annual_rate_pct']}% a year"),
-            ("Repayment date", offer["due_date"]),
+            ("Last payment due", offer["due_date"]),
             ("Booked on", loan["booked_on"]),
             ("Sanctioned by", approver),
         ]

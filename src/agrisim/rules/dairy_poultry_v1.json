@@ -1,0 +1,516 @@
+{
+  "_id": "dairy-poultry:1",
+  "product": "dairy-poultry",
+  "version": 1,
+  "status": "active",
+  "title": "Dairy and poultry working capital: simulated credit policy",
+  "approved_by": "Credit policy committee (simulated)",
+  "effective_from": "2026-12-04",
+  "params": {
+    "limit_rounding": 1000,
+    "green_score": 65,
+    "decline_score": 40,
+    "name_match_min": 0.8,
+    "name_match_hard_min": 0.5,
+    "kyc_update_years": {
+      "high": 2,
+      "medium": 8,
+      "low": 10
+    },
+    "cooling_off_days": 3,
+    "collateral_free_cap": 200000,
+    "processing_fee_pct": 0.5,
+    "tenor_months": 24,
+    "upkeep_component": 0.1,
+    "inflow_share": 0.5,
+    "unit_finance": {
+      "cows": 18000,
+      "buffaloes": 22000,
+      "layer birds": 200,
+      "broiler birds": 120
+    }
+  },
+  "scorecard": [
+    {
+      "id": "bureau_score",
+      "label": "Bureau score",
+      "fact": "bureau_score",
+      "max": 25,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 8,
+          "reason": "THIN_FILE",
+          "text": "No credit bureau history"
+        },
+        {
+          "op": "gte",
+          "value": 750,
+          "points": 25
+        },
+        {
+          "op": "gte",
+          "value": 700,
+          "points": 18
+        },
+        {
+          "op": "gte",
+          "value": 650,
+          "points": 10
+        },
+        {
+          "points": 0,
+          "reason": "LOW_BUREAU_SCORE",
+          "text": "Bureau score is below 650"
+        }
+      ]
+    },
+    {
+      "id": "bureau_conduct",
+      "label": "Repayment record at other lenders",
+      "fact": "bureau_max_dpd_24m",
+      "max": 15,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 8
+        },
+        {
+          "op": "lte",
+          "value": 0,
+          "points": 15
+        },
+        {
+          "op": "lte",
+          "value": 30,
+          "points": 8,
+          "reason": "PAST_DELAYS",
+          "text": "Payments up to 30 days late in the last two years"
+        },
+        {
+          "points": 0,
+          "reason": "PAST_DELINQUENCY",
+          "text": "Payments more than 30 days late in the last two years"
+        }
+      ]
+    },
+    {
+      "id": "vintage",
+      "label": "Relationship with the bank",
+      "fact": "vintage_months",
+      "max": 15,
+      "bins": [
+        {
+          "op": "gte",
+          "value": 60,
+          "points": 15
+        },
+        {
+          "op": "gte",
+          "value": 24,
+          "points": 10
+        },
+        {
+          "op": "gte",
+          "value": 12,
+          "points": 5
+        },
+        {
+          "points": 0,
+          "reason": "SHORT_RELATIONSHIP",
+          "text": "Customer for less than a year"
+        }
+      ]
+    },
+    {
+      "id": "regularity",
+      "label": "Regular account credits",
+      "fact": "months_with_credits",
+      "max": 20,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 0
+        },
+        {
+          "op": "gte",
+          "value": 10,
+          "points": 20
+        },
+        {
+          "op": "gte",
+          "value": 6,
+          "points": 11
+        },
+        {
+          "points": 3,
+          "reason": "IRREGULAR_INFLOWS",
+          "text": "Credits in fewer than six of the last twelve months"
+        }
+      ]
+    },
+    {
+      "id": "inflow_cover",
+      "label": "Yearly inflows against the loan",
+      "fact": "inflow_cover",
+      "max": 15,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 0
+        },
+        {
+          "op": "gte",
+          "value": 2,
+          "points": 15
+        },
+        {
+          "op": "gte",
+          "value": 1,
+          "points": 8
+        },
+        {
+          "points": 0,
+          "reason": "LOW_INFLOW_COVER",
+          "text": "Yearly account inflows are smaller than the loan"
+        }
+      ]
+    },
+    {
+      "id": "bank_conduct",
+      "label": "Conduct of loans with the bank",
+      "fact": "bank_max_dpd_12m",
+      "max": 10,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 4
+        },
+        {
+          "op": "lte",
+          "value": 0,
+          "points": 10
+        },
+        {
+          "op": "lte",
+          "value": 30,
+          "points": 4,
+          "reason": "BANK_LOAN_DELAYS",
+          "text": "Late payments on a loan with the bank"
+        },
+        {
+          "points": 0
+        }
+      ]
+    }
+  ],
+  "hard_stops": [
+    {
+      "id": "WATCHLIST_HIT",
+      "policy_ref": "CP-3.1",
+      "text": "Applicant matches a sanctions or negative-list entry",
+      "customer_text": "We could not complete the checks this application needs",
+      "when": {
+        "fact": "watchlist_hit",
+        "op": "eq",
+        "value": true
+      }
+    },
+    {
+      "id": "BUREAU_WRITE_OFF",
+      "policy_ref": "CP-3.2",
+      "text": "A loan was written off at another lender in the last 24 months",
+      "when": {
+        "fact": "bureau_written_off_24m",
+        "op": "eq",
+        "value": true
+      }
+    },
+    {
+      "id": "BANK_LOAN_NPA",
+      "policy_ref": "CP-3.3",
+      "text": "An existing loan with the bank is more than 90 days overdue",
+      "when": {
+        "fact": "bank_max_dpd_12m",
+        "op": "gt",
+        "value": 90
+      }
+    },
+    {
+      "id": "KYC_NAME_MISMATCH",
+      "policy_ref": "CP-3.4",
+      "text": "Name on the central KYC record does not match the bank's record",
+      "when": {
+        "all": [
+          {
+            "fact": "ckyc_found",
+            "op": "eq",
+            "value": true
+          },
+          {
+            "fact": "kyc_name_match",
+            "op": "lt",
+            "param": "name_match_hard_min"
+          }
+        ]
+      }
+    },
+    {
+      "id": "SCORE_BELOW_CUTOFF",
+      "policy_ref": "CP-5.3",
+      "text": "Credit score is below the cut-off",
+      "when": {
+        "all": [
+          {
+            "fact": "data_gap_count",
+            "op": "eq",
+            "value": 0
+          },
+          {
+            "fact": "score",
+            "op": "lt",
+            "param": "decline_score"
+          }
+        ]
+      }
+    }
+  ],
+  "referrals": [
+    {
+      "id": "DATA_GAP",
+      "policy_ref": "CP-6.1",
+      "text": "A data source was unavailable or held no record, so the file is incomplete",
+      "when": {
+        "fact": "data_gap_count",
+        "op": "gt",
+        "value": 0
+      }
+    },
+    {
+      "id": "CKYC_NOT_FOUND",
+      "policy_ref": "CP-2.5",
+      "text": "The central KYC registry holds no record for the applicant",
+      "ask_for": "kyc_proof",
+      "when": {
+        "fact": "ckyc_found",
+        "op": "eq",
+        "value": false
+      }
+    },
+    {
+      "id": "KYC_UPDATE_DUE",
+      "policy_ref": "CP-2.3",
+      "text": "Periodic KYC update is overdue",
+      "when": {
+        "fact": "kyc_update_due",
+        "op": "eq",
+        "value": true
+      },
+      "ask_for": "kyc_proof"
+    },
+    {
+      "id": "HIGH_RISK_CUSTOMER",
+      "policy_ref": "CP-2.4",
+      "text": "Customer is rated high risk for KYC",
+      "when": {
+        "fact": "kyc_risk",
+        "op": "eq",
+        "value": "high"
+      }
+    },
+    {
+      "id": "SCORE_GREY_ZONE",
+      "policy_ref": "CP-5.3",
+      "text": "Credit score is in the review band",
+      "when": {
+        "all": [
+          {
+            "fact": "score",
+            "op": "gte",
+            "param": "decline_score"
+          },
+          {
+            "fact": "score",
+            "op": "lt",
+            "param": "green_score"
+          }
+        ]
+      }
+    },
+    {
+      "id": "DOC_CHECK_FAILED",
+      "policy_ref": "CP-2.6",
+      "text": "A document the applicant uploaded does not match the application or the bank's records",
+      "when": {
+        "fact": "doc_checks_failed",
+        "op": "gt",
+        "value": 0
+      }
+    },
+    {
+      "id": "NAME_DIFFERS_FROM_RECORD",
+      "policy_ref": "CP-2.2",
+      "text": "The name given in the application differs from the name on the bank's record",
+      "when": {
+        "fact": "applicant_name_match",
+        "op": "lt",
+        "param": "name_match_min"
+      }
+    },
+    {
+      "id": "PASSBOOK_UNITS_SHORT",
+      "policy_ref": "AH-3.2",
+      "text": "The milk society passbook shows fewer animals than the application",
+      "ask_for": "milk_society_passbook",
+      "when": {
+        "all": [
+          {
+            "fact": "units_verified",
+            "op": "present"
+          },
+          {
+            "fact": "units_shortfall",
+            "op": "gt",
+            "value": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "ABOVE_COLLATERAL_FREE_CAP",
+      "policy_ref": "AH-5.2",
+      "text": "Loan is above the limit lent without security and needs a charge on assets",
+      "when": {
+        "fact": "requested_amount",
+        "op": "gt",
+        "param": "collateral_free_cap"
+      }
+    }
+  ],
+  "pricing": [
+    {
+      "when": {
+        "fact": "score",
+        "op": "gte",
+        "value": 80
+      },
+      "annual_rate_pct": 7.0
+    },
+    {
+      "when": {
+        "fact": "score",
+        "op": "gte",
+        "value": 65
+      },
+      "annual_rate_pct": 8.5
+    },
+    {
+      "annual_rate_pct": 9.5
+    }
+  ],
+  "documents": {
+    "kyc_proof": {
+      "label": "Identity and address proof",
+      "hint": "A current officially valid document, such as a voter ID, passport or driving licence."
+    },
+    "pan_card": {
+      "label": "PAN card",
+      "hint": "A copy of your PAN card."
+    },
+    "gst_return": {
+      "label": "GST return summary",
+      "hint": "The annual summary of your GST returns (GSTR-3B), with your GSTIN and turnover."
+    },
+    "udyam_certificate": {
+      "label": "Udyam registration certificate",
+      "hint": "The Udyam certificate for your enterprise."
+    },
+    "milk_society_passbook": {
+      "label": "Milk society passbook",
+      "hint": "Passbook pages showing milk poured and payments received."
+    }
+  },
+  "gap_documents": {
+    "central KYC record": "kyc_proof",
+    "GST records": "gst_return",
+    "Udyam registry": "udyam_certificate"
+  },
+  "offering": {
+    "name": "Dairy and poultry working capital",
+    "tagline": "Money for feed, fodder and vet care for your animals or birds, repaid monthly from milk or egg sales",
+    "sectors": [
+      "dairy_poultry"
+    ],
+    "purposes": [
+      "feed",
+      "fodder",
+      "cattle",
+      "cow",
+      "cows",
+      "buffalo",
+      "buffaloes",
+      "milk",
+      "dairy",
+      "poultry",
+      "birds",
+      "chicks",
+      "eggs",
+      "vet",
+      "shed"
+    ],
+    "amount_min": 25000,
+    "amount_max": 500000,
+    "season": "annual",
+    "data_needs": [
+      "bank",
+      "bureau"
+    ],
+    "consents": [
+      "bank_data",
+      "ckyc",
+      "bureau"
+    ],
+    "fields": [
+      {
+        "key": "unit_kind",
+        "ask": "Which animals or birds do you keep?",
+        "type": "choice",
+        "options": [
+          "cows",
+          "buffaloes",
+          "layer birds",
+          "broiler birds"
+        ]
+      },
+      {
+        "key": "units",
+        "ask": "How many of them do you have?",
+        "type": "number",
+        "min": 1,
+        "max": 20000,
+        "unit": "animals or birds"
+      }
+    ],
+    "upfront_documents": [
+      "pan_card",
+      "aadhaar_card",
+      "milk_society_passbook"
+    ],
+    "policy": "policy-animal-husbandry"
+  },
+  "limit": {
+    "method": "per_unit",
+    "policy_ref": "AH-5.1"
+  },
+  "repayment": {
+    "policy_ref": "AH-4.1",
+    "options": [
+      {
+        "plan": "installments",
+        "every_months": 1,
+        "when": "any",
+        "policy_ref": "AH-4.1"
+      }
+    ]
+  }
+}

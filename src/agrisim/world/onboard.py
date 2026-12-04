@@ -28,13 +28,38 @@ from agrisim.world.generator import (
 from agrisim.world.model import (
     BankLoan,
     BureauReport,
+    Business,
     CkycRecord,
     CropSown,
     Customer,
+    GstFiling,
     LandRecord,
     Parcel,
+    Txn,
     World,
 )
+
+BUSINESS_SECTORS = ("sme", "kirana", "micro_enterprise")
+# What one animal or bird brings in a year, in rupees. Invented for the simulation.
+UNIT_INCOME = {"cows": 45_000, "buffaloes": 55_000, "layer birds": 450, "broiler birds": 300}
+STATE_CODE = {"Madhya Pradesh": "23", "Uttar Pradesh": "09", "Maharashtra": "27"}
+GST_THRESHOLD = 2_000_000  # turnover above which a shop or small business registers for GST
+
+
+def _steady_credits(
+    rng: random.Random, today: date, annual: float, narration: str, festive: bool
+) -> list[Txn]:
+    """A year of monthly credits, a little higher around Diwali for a shop."""
+    txns = []
+    for months_ago in range(12, 0, -1):
+        day = months_before(today, months_ago, rng.randint(1, 9))
+        lift = 1.35 if festive and day.month in (10, 11) else 1.0
+        amount = round(annual / 12 * lift * rng.uniform(0.93, 1.07), -2)
+        txns.append(Txn(day.isoformat(), amount, "credit", narration))
+        spend = round(annual / 12 * rng.uniform(0.6, 0.8), -2)
+        paid = months_before(today, months_ago, rng.randint(15, 26)).isoformat()
+        txns.append(Txn(paid, spend, "debit", "SUPPLIER PAYMENT"))
+    return sorted(txns, key=lambda t: t.date)
 
 
 @dataclass(frozen=True)
@@ -55,6 +80,8 @@ class Profile:
     land_in_relative_name: bool = False
     encumbered: bool = False
     prior_bank_dpd: int | None = 0
+    gst_on_time: float = 1.0  # share of GST returns filed by the due date
+    udyam: bool = True  # registered on Udyam, for a business
 
 
 PROFILES: dict[str, Profile] = {
@@ -103,6 +130,15 @@ PROFILES: dict[str, Profile] = {
         seasonal=False,
         active_months=12,
     ),
+    "business-weak": Profile(
+        "Business: GST turnover well below what was declared, late GST returns, no Udyam",
+        705,
+        vintage_months=14,
+        income_factor=0.6,
+        gst_on_time=0.5,
+        udyam=False,
+        enquiries_6m=3,
+    ),
 }
 
 # PANs in the official format (five letters, four digits, a letter) that pin a profile.
@@ -116,6 +152,7 @@ DEMO_PANS: dict[str, str] = {
     "GGGPG7777G": "write-off",
     "HHHPH8888H": "watchlist",
     "JJJPJ9999J": "steady",
+    "KKKPK1234K": "business-weak",
 }
 
 # Any other PAN draws one of these, weighted towards ordinary good borrowers.
@@ -167,14 +204,27 @@ def open_customer(world: World, details: dict) -> tuple[Customer, bool]:
     annual_inflow = round(per_acre * 3.2 * acres * profile.income_factor, -3)
     dob = date(rng.randint(1966, 1998), rng.randint(1, 12), rng.randint(1, 28)).isoformat()
     kyc_updated = months_before(today, profile.kyc_updated_months_ago, 15).isoformat()
-    farmer_id = f"FRM-{n:04d}" if details.get("sector", "crop_farming") == "crop_farming" else None
+    sector = details.get("sector") or "crop_farming"
+    farmer_id = f"FRM-{n:04d}" if sector == "crop_farming" else None
 
     transactions = _transactions(rng, today, annual_inflow, profile.active_months)
-    if not profile.seasonal:
+    declared = float(details.get("annual_turnover") or 0)
+    if sector == "dairy_poultry":
+        kind = details.get("unit_kind") or "cows"
+        units = float(details.get("units") or 5)
+        annual_inflow = round(UNIT_INCOME.get(kind, 45_000) * units * profile.income_factor, -3)
+        milk = kind in ("cows", "buffaloes")
+        narration = "MILK SOCIETY PAYMENT" if milk else "BIRD SALE PROCEEDS"
+        transactions = _steady_credits(rng, today, annual_inflow, narration, festive=False)
+    elif sector in BUSINESS_SECTORS:
+        declared = declared or 1_200_000.0
+        annual_inflow = round(declared * 0.85 * profile.income_factor, -3)
+        transactions = _steady_credits(
+            rng, today, annual_inflow, "UPI SETTLEMENT", festive=sector == "kirana"
+        )
+    elif not profile.seasonal:
         # Even monthly credits instead of two harvest months.
         transactions = [t for t in transactions if t.kind == "debit"]
-        from agrisim.world.model import Txn
-
         for months_ago in range(12, 0, -1):
             day = months_before(today, months_ago, rng.randint(1, 7))
             amount = round(annual_inflow / 12 * rng.uniform(0.95, 1.05), -2)
@@ -197,7 +247,7 @@ def open_customer(world: World, details: dict) -> tuple[Customer, bool]:
         farmer_id=farmer_id,
         account_no=f"SB{n:08d}",
         transactions=transactions,
-        sector=details.get("sector", "crop_farming"),
+        sector=sector,
         origin="onboarded",
         profile=key,
     )
@@ -232,4 +282,54 @@ def open_customer(world: World, details: dict) -> tuple[Customer, bool]:
                     profile.encumbered)],
         )  # fmt: skip
         world.crops[farmer_id] = [CropSown(farmer_id, "rabi", today.year, crop, acres)]
+    if sector in BUSINESS_SECTORS:
+        world.businesses[pan] = _business(
+            rng, today, pan, name, state, details, sector, declared, profile
+        )
     return customer, True
+
+
+def _business(
+    rng: random.Random,
+    today: date,
+    pan: str,
+    name: str,
+    state: str,
+    details: dict,
+    sector: str,
+    declared: float,
+    profile: Profile,
+) -> Business:
+    """The applicant's GST and Udyam records, drawn to fit what they declared and the profile."""
+    actual = declared * profile.income_factor
+    registered = sector == "sme" or actual >= GST_THRESHOLD
+    filings = []
+    if registered:
+        for months_ago in range(12, 0, -1):
+            period = months_before(today, months_ago)
+            lift = 1.35 if sector == "kirana" and period.month in (10, 11) else 1.0
+            filings.append(
+                GstFiling(
+                    period=period.isoformat()[:7],
+                    turnover=round(actual / 12 * lift * rng.uniform(0.9, 1.1), -2),
+                    filed_on_time=rng.random() < profile.gst_on_time,
+                )
+            )
+    code = STATE_CODE.get(state, "23")
+    activity = {"kirana": "Retail trade: grocery", "sme": "Manufacturing and trading",
+                "micro_enterprise": "Services"}[sector]  # fmt: skip
+    return Business(
+        pan=pan,
+        legal_name=name,
+        trade_name=details.get("business_name") or f"{name.split()[-1]} Enterprises",
+        activity=details.get("activity") or activity,
+        started_on=months_before(today, profile.vintage_months + 6, 1).isoformat(),
+        gstin=f"{code}{pan}1Z{rng.randint(1, 9)}" if registered else None,
+        filings=filings,
+        udyam_no=(
+            f"UDYAM-{code}-{rng.randint(10, 99):02d}-{rng.randint(1, 9999999):07d}"
+            if profile.udyam
+            else None
+        ),
+        udyam_category="Micro" if actual < 50_000_000 else "Small",
+    )

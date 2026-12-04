@@ -8,7 +8,14 @@ from datetime import date
 from pathlib import Path
 
 # The MCP servers in the tool layer, in the order the journey first touches them.
-MCP_SERVERS = ("customer-kyc", "core-banking", "loan-system", "credit-data", "agri-data")
+MCP_SERVERS = (
+    "customer-kyc",
+    "core-banking",
+    "loan-system",
+    "credit-data",
+    "agri-data",
+    "business-data",
+)
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_ESB_PORT = 8080

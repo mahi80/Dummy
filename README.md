@@ -13,9 +13,18 @@ sides in one app:
   repayment schedule, the policy clause behind each reason and the audit trail.
   They approve, change the amount, or reject, and the applicant sees it in the chat.
 
-Products so far: the Kisan Credit Card crop loan, and the tractor and farm
-equipment loan with instalments timed to the borrower's harvests. Clean files go
-straight through; the rest wait for a person.
+Six products, each a rule set in MongoDB:
+
+| Product | For | Limit | Repayment |
+|---|---|---|---|
+| Kisan Credit Card crop loan | Crop farmers | Scale of finance × verified acres | One payment after harvest |
+| Tractor and farm equipment loan | Crop farmers | Price less margin, or what inflows can repay | Half-yearly after harvest, or monthly |
+| Dairy and poultry working capital | Animal and bird keepers | Per animal or bird, within half of inflows | Monthly |
+| SME working capital | GST- and Udyam-registered firms | 20% of turnover verified on GST returns | Cash credit, renewed yearly |
+| Mudra loan | Micro businesses | What 30% of income repays, within the Shishu, Kishore or Tarun ceiling | Monthly, or quarterly if seasonal |
+| Kirana working capital | Shops | 20% of sales on GST, or on bank and UPI inflows | Cash credit if sales are steady, else monthly |
+
+Clean files go straight through; the rest wait for a person.
 
 The journey is a **LangGraph** graph. It reaches the bank only through **MCP
 servers**, and the MCP servers reach the bank only through a simulated
@@ -61,14 +70,14 @@ the reasons behind the main design choices.
 |---|---|---|
 | Journey | Fixed steps, three pauses for people, retries, resume after a crash | LangGraph, PostgreSQL checkpoints |
 | Tool gateway | The one door to the bank: consent checks, read-only agents, time-outs, retries, audit | FastMCP client |
-| 5 MCP servers | `customer-kyc`, `core-banking`, `loan-system`, `credit-data`, `agri-data` | FastMCP, streamable HTTP |
-| Service bus | 12 catalogued services, access list per caller, consent headers, fault injection | FastAPI |
-| Systems of truth | Core banking, loan system, KYC registry, bureau, land and crop records | Seeded synthetic world |
+| 6 MCP servers | `customer-kyc`, `core-banking`, `loan-system`, `credit-data`, `agri-data`, `business-data` | FastMCP, streamable HTTP |
+| Service bus | 15 catalogued services, access list per caller, consent headers, fault injection | FastAPI |
+| Systems of truth | Core banking, loan system, KYC registry, bureau, land and crop records, GST and Udyam | Seeded synthetic world |
 | Rules | Scorecard, hard stops, referrals, pricing, document requests, as data | MongoDB |
 | Database and vector store | Cases, consents, audit log, policy passages | PostgreSQL with pgvector |
 | Documents | Policy PDFs, credit memo, Key Fact Statement, sanction letter, applicant uploads | Flat files, checksums in PostgreSQL |
 | Applicant chat | Questions, product recommendation, dummy documents, uploads, consent, then the journey's progress | FastAPI, HTMX; an LLM when `AGRISIM_LLM` is set |
-| Document checks | Reads each uploaded PDF and compares name, PAN, land area, price and model with the application | pypdf |
+| Document checks | Reads each uploaded PDF and compares name, PAN, land area, price, model, GSTIN, turnover and animals with the application | pypdf |
 | Tailoring | Times repayments to the account's monthly inflows; lists other products that fit | Rules as data |
 | Console | Desk, underwriter queue, case page with CIBIL and document panels, products and rules, policy search, systems | FastAPI, Jinja, HTMX |
 | Sign-in | Two doors, applicant and underwriter; any Google account, or a demo sign-in when no Google client is set | OpenID Connect |
@@ -195,6 +204,13 @@ and send: the assistant checks your documents, matches the repayments to your
 income and makes an offer. Try `CCCPC3333C` for a borderline file that goes to an
 underwriter, or *one with a mistake* on the quotation to see a failed check. The
 demo PANs are listed on the applicant's home page.
+
+Other products: choose *A registered business*, "working capital for stock", "15
+lakh", any business name and a turnover; `KKKPK1234K` gives a business whose GST
+turnover is well below what it declared, with late returns and no Udyam, and the
+underwriter sees the GST and Udyam panel. *Dairy or poultry* with "feed for my
+cows" asks for the herd and a milk society passbook. *A small shop* with "restock
+for Diwali" and `JJJPJ9999J` gets a cash credit limit, because its sales are steady.
 
 **As an underwriter.** Sign out and use the yellow door.
 

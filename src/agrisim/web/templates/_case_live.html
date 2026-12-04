@@ -6,7 +6,7 @@
   <header class="case-head">
     <div>
       <h1>{{ case.customer_name or case.customer_id }}</h1>
-      <p class="lead">{{ product_name }}: asked for {{ case.requested_amount | inr }}{% if case.crop %} to grow {{ case.crop }}{% endif %}{% if case.acres %} on {{ "%g" | format(case.acres) }} acres{% endif %}{% if case.district %} in {{ case.district }}{% endif %}.</p>
+      <p class="lead">{{ product_name }}: asked for {{ case.requested_amount | inr }} {{ purpose(case) }}{% if case.district %} in {{ case.district }}{% endif %}.</p>
       <p class="meta"><span class="ident">{{ id }}</span>, opened {{ case.created_at | when }} by {{ case.created_by }}{% if case.persona %} <span class="pill">scripted applicant</span>{% endif %}</p>
     </div>
     <p class="tile {{ colour }} state">
@@ -185,7 +185,7 @@
           <dt>Yearly cost, all in</dt><dd>{{ offer.apr_pct }}%</dd>
           <dt>{{ "Last payment" if offer.installment else "Repay by" }}</dt><dd>{{ offer.due_date | day }}</dd>
           <dt>How</dt><dd>{{ offer.repayment | capitalize }}</dd>
-          {% if offer.installment %}<dt>Instalment</dt><dd>{{ offer.installment | inr }} × {{ offer.installments }}, from {{ offer.first_due | day }}</dd>{% endif %}
+          {% if offer.revolving %}<dt>Servicing</dt><dd>{{ offer.terms_text | first_upper }}</dd>{% elif offer.installment %}<dt>Instalment</dt><dd>{{ offer.installment | inr }} × {{ offer.installments }}, from {{ offer.first_due | day }}</dd>{% endif %}
           {% if offer.total_interest is defined %}<dt>Total interest</dt><dd>{{ offer.total_interest | inr }}</dd>{% endif %}
           <dt>Cooling-off</dt><dd>{{ offer.cooling_off_days }} days</dd>
           {% if offer.security_required is defined %}<dt>Security</dt><dd>{{ "Needed: above the collateral-free limit" if offer.security_required else "Not needed" }}</dd>{% endif %}

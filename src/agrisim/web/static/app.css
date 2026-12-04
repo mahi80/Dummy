@@ -459,3 +459,8 @@ td pre {
 .say { display: grid; gap: 6px; }
 .flow { max-width: 440px; }
 .flow-label { font-size: 4px; }
+
+.gst-bars { width: 100%; max-width: 32rem; height: 4.5rem; display: block; margin: .5rem 0 .25rem; }
+.gst-bars rect { stroke: var(--ink); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.gst-bars .bar-ok { fill: var(--mint); }
+.gst-bars .bar-late { fill: var(--sun); }

@@ -142,7 +142,9 @@ def template_memo(state: dict[str, Any], today: date) -> str:
             f"- Proposed: {inr(offer['amount'])} at {offer['annual_rate_pct']}% a year, "
             f"{offer['repayment']}, last payment {offer['due_date']}"
             + (
-                f", {offer['installments']} instalments of {inr(offer['installment'])}."
+                f"; {offer['terms_text']}."
+                if offer.get("revolving")
+                else f", {offer['installments']} instalments of {inr(offer['installment'])}."
                 if offer.get("installment")
                 else "."
             )

@@ -32,7 +32,15 @@ from pydantic import BaseModel, Field
 from agrisim.audit import JsonlLog, now_iso
 from agrisim.config import consumer_token
 from agrisim.esb.faults import FaultPlan
-from agrisim.sot import CoreBanking, CreditBureau, KycRegistry, LandRecords, LoanSystem, SotError
+from agrisim.sot import (
+    BusinessRegistry,
+    CoreBanking,
+    CreditBureau,
+    KycRegistry,
+    LandRecords,
+    LoanSystem,
+    SotError,
+)
 from agrisim.world.applications import persona_applications, random_application
 from agrisim.world.model import World
 
@@ -70,6 +78,8 @@ CATALOGUE: tuple[Service, ...] = (
         "agri.crops.get.v1", "GET", "/agri/v1/crops/{farmer_id}", "crop registry", consent=True
     ),
     Service("agri.scale-of-finance.get.v1", "GET", "/agri/v1/scale-of-finance", "reference data"),
+    Service("biz.gst.get.v1", "GET", "/biz/v1/gst/{pan}", "GST network", consent=True),
+    Service("biz.udyam.get.v1", "GET", "/biz/v1/udyam/{pan}", "Udyam registry"),
 )
 BY_ID = {service.id: service for service in CATALOGUE}
 
@@ -80,6 +90,7 @@ ACL = {
     "mcp:loan-system": "los.",
     "mcp:credit-data": "bureau.",
     "mcp:agri-data": "agri.",
+    "mcp:business-data": "biz.",
 }
 
 
@@ -114,6 +125,10 @@ class OpenCustomerRequest(BaseModel):
     sector: str = "crop_farming"
     crop: str | None = None
     acres: float | None = Field(default=None, gt=0, le=500)
+    business_name: str | None = Field(default=None, max_length=120)
+    annual_turnover: float | None = Field(default=None, ge=0)
+    unit_kind: str | None = Field(default=None, max_length=40)
+    units: float | None = Field(default=None, ge=0, le=100_000)
 
 
 class ScreeningRequest(BaseModel):
@@ -153,6 +168,7 @@ def create_esb_app(world: World, audit: JsonlLog, faults: FaultPlan | None = Non
     faults = faults or FaultPlan()
     cbs, los = CoreBanking(world), LoanSystem(world)
     kyc, bureau, agri = KycRegistry(world), CreditBureau(world), LandRecords(world)
+    biz = BusinessRegistry(world)
 
     def bus(service: Service):
         """Checks every call goes through before it reaches a system of truth."""
@@ -349,5 +365,15 @@ def create_esb_app(world: World, audit: JsonlLog, faults: FaultPlan | None = Non
     @route("agri.scale-of-finance.get.v1")
     async def get_scale_of_finance(request: Request, state: str, district: str, crop: str):
         return _ok(request, agri.scale_of_finance(state, district, crop))
+
+    # --- business registries ---------------------------------------------------------
+
+    @route("biz.gst.get.v1")
+    async def get_gst(request: Request, pan: str):
+        return _ok(request, biz.gst_profile(pan))
+
+    @route("biz.udyam.get.v1")
+    async def get_udyam(request: Request, pan: str):
+        return _ok(request, biz.udyam(pan))
 
     return app

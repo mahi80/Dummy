@@ -70,9 +70,56 @@ KINDS: dict[str, Kind] = {
         },
         ("buyer", "price", "model"),
     ),
+    "gst_return": Kind(
+        "gst_return",
+        "GST return summary",
+        "The annual summary of your GST returns (GSTR-3B), showing the GSTIN and turnover.",
+        {
+            "legal_name": ("Legal name", "Legal name of business"),
+            "gstin": ("GSTIN",),
+            "turnover": ("Turnover (12 months)", "Taxable turnover", "Turnover"),
+        },
+        ("legal_name", "gstin", "turnover"),
+    ),
+    "udyam_certificate": Kind(
+        "udyam_certificate",
+        "Udyam registration certificate",
+        "The Udyam certificate for your enterprise, with the registration number.",
+        {
+            "enterprise": ("Name of enterprise", "Enterprise"),
+            "owner": ("Owner", "Proprietor"),
+            "udyam": ("Udyam registration number", "Udyam no"),
+            "category": ("Type of enterprise", "Category"),
+        },
+        ("owner", "enterprise"),
+    ),
+    "milk_society_passbook": Kind(
+        "milk_society_passbook",
+        "Milk society passbook",
+        "The pages of your dairy co-operative passbook that show milk poured and payments.",
+        {
+            "member": ("Member", "Member name"),
+            "society": ("Society",),
+            "animals": ("Animals in milk", "Animals"),
+            "paid": ("Paid in last 12 months", "Payments"),
+        },
+        ("member", "animals"),
+    ),
 }
 
+TURNOVER_TOLERANCE = 0.25  # a GST turnover this far from the declared figure fails the check
+
 _AMOUNT = re.compile(r"(?:rs\.?|inr|₹)?\s*([0-9][0-9,]*(?:\.[0-9]+)?)", re.I)
+
+
+def declared_turnover(app: dict[str, Any]) -> float | None:
+    """The yearly business income the applicant declared, however the product asked for it."""
+    if app.get("annual_turnover"):
+        return float(app["annual_turnover"])
+    for key in ("monthly_income", "monthly_sales"):
+        if app.get(key):
+            return float(app[key]) * 12
+    return None
 
 
 def parse_amount(text: str | None) -> float | None:
@@ -121,7 +168,7 @@ def check(
 
     name = applicant.get("name") or ""
     for check_key in kind.checks:
-        if check_key in ("name", "owner", "buyer"):
+        if check_key in ("name", "owner", "buyer", "member"):
             seen = fields.get(check_key)
             score = name_similarity(name, seen) if seen and name else None
             add(
@@ -138,6 +185,39 @@ def check(
                 seen or None,
                 None if not seen else seen == applicant.get("pan"),
             )
+        elif check_key in ("legal_name", "enterprise"):
+            seen = fields.get(check_key)
+            declared = str(application.get("business_name") or "")
+            score = name_similarity(declared, seen) if seen and declared else None
+            add("Business name matches the application", declared or None, seen,
+                None if score is None else score >= 0.6)  # fmt: skip
+        elif check_key == "gstin":
+            seen = (fields.get("gstin") or "").replace(" ", "").upper()
+            pan = applicant.get("pan") or ""
+            add("GSTIN is issued on the applicant's PAN", pan, seen or None,
+                None if not seen else seen[2:12] == pan)  # fmt: skip
+        elif check_key == "turnover":
+            seen = parse_amount(fields.get("turnover"))
+            declared = declared_turnover(application)
+            if seen is not None:
+                result["turnover"] = seen
+            ok = (
+                None
+                if seen is None or not declared
+                else abs(seen - declared) <= declared * TURNOVER_TOLERANCE
+            )
+            add(
+                f"Turnover within {TURNOVER_TOLERANCE:.0%} of the figure you gave",
+                inr(declared) if declared else None,
+                None if seen is None else inr(seen),
+                ok,
+            )
+        elif check_key == "animals":
+            seen = parse_amount(fields.get("animals"))
+            claimed = float(application.get("units") or 0)
+            add("Animals in milk cover the number in the application",
+                f"{claimed:g}" if claimed else None, None if seen is None else f"{seen:g}",
+                None if seen is None or not claimed else seen + 0.01 >= claimed)  # fmt: skip
         elif check_key == "masked":
             seen = fields.get("aadhaar") or ""
             digits = re.sub(r"\D", "", seen)

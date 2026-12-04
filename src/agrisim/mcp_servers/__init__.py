@@ -11,7 +11,14 @@ from fastmcp import FastMCP
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from agrisim.mcp_servers import agri_data, core_banking, credit_data, customer_kyc, loan_system
+from agrisim.mcp_servers import (
+    agri_data,
+    business_data,
+    core_banking,
+    credit_data,
+    customer_kyc,
+    loan_system,
+)
 from agrisim.mcp_servers.base import EsbClient, EsbError
 
 BUILDERS = {
@@ -20,6 +27,7 @@ BUILDERS = {
     "loan-system": loan_system.build,
     "credit-data": credit_data.build,
     "agri-data": agri_data.build,
+    "business-data": business_data.build,
 }
 
 

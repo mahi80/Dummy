@@ -111,6 +111,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         status_text=view.status_text,
         describe_condition=view.describe_condition,
         describe_bin=view.describe_bin,
+        purpose=view.purpose,
         consent_text=view.CONSENT_TEXT,
     )
     tasks: set[asyncio.Task] = set()
@@ -476,6 +477,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             "facts": view.fact_groups(state),
             "limit_lines": view.limit_lines(limit),
             "cibil": view.cibil(state),
+            "business": view.business(state),
             "doc_checks": view.document_checks(state),
             "tailoring": state.get("tailoring"),
             "applicant": view.applicant_card(case, state),
@@ -771,8 +773,12 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             own = ((await platform.rules.active(product)).get("offering") or {}).get("policy")
         except Exception:
             own = None
-        other = {"policy-crop-loan", "policy-farm-mechanisation"} - {own}
-        hits = await search_policy(platform.store, platform.embedder, question, 8)
+        # Each product's own policy, and the shared notes: never another product's policy.
+        policies = {
+            (rs.get("offering") or {}).get("policy") for rs in await platform.rules.products()
+        }
+        other = policies - {own, None}
+        hits = await search_policy(platform.store, platform.embedder, question, 30)
         hits = [hit for hit in hits if hit["doc_id"] not in other][:2]
         hits = [hit for hit in hits if hit["score"] >= ANSWER_FLOOR]
         if not hits:

@@ -61,6 +61,8 @@ from agrisim.stores.rules import RuleStore
 log = logging.getLogger("agrisim.journey")
 
 DEFAULT_PRODUCT = "crop-loan"
+
+
 DEFAULT_CONSENTS = ("bank_data", "ckyc", "bureau", "land_records", "crop_registry")
 MAX_ASK_ROUNDS = 3  # how often one applicant is asked before the case just goes to a person
 
@@ -184,6 +186,12 @@ def build_graph(deps: Deps, checkpointer: Any):
         who = app["applicant"]
         args = {key: who.get(key) for key in ("name", "pan", "mobile", "district", "sector")}
         args |= {"crop": app.get("crop"), "acres": app.get("acres")}
+        args |= {
+            "business_name": app.get("business_name"),
+            "unit_kind": app.get("unit_kind"),
+            "units": app.get("units"),
+            "annual_turnover": kinds.declared_turnover(app),
+        }
         customer = await gateway.call("core-banking", "open_customer", args, case_id=case_id)
         how = "opened as a new customer" if customer["opened"] else "found in the customer file"
         await store.update_case(
@@ -324,6 +332,36 @@ def build_graph(deps: Deps, checkpointer: Any):
             "data_gaps": [gap for gap in gaps if gap],
         }
 
+    async def gather_business(state: CaseState) -> dict:
+        """GST returns and Udyam registration, for products that lend to a business."""
+        case_id = state["case_id"]
+        offering = (await rules_for(state)).get("offering") or {}
+        if "business" not in offering.get("data_needs", []):
+            return {}
+        pan = state["facts"]["customer"]["pan"]
+        consent_id = state["consent"]["consent_id"]
+        (gst, gap_a), (udyam, gap_b) = await asyncio.gather(
+            soft(case_id, "business-data", "get_gst_profile", {"pan": pan},
+                 gap="GST records", consent_id=consent_id, absent=("BIZ-404",)),
+            soft(case_id, "business-data", "get_udyam_record", {"pan": pan},
+                 gap="Udyam registry", absent=("BIZ-404",)),
+        )  # fmt: skip
+        parts = [
+            f"GST turnover {inr(gst['turnover_12m'])} in 12 months, "
+            f"{gst['on_time_share']:.0%} of returns on time" if gst
+            else "GST records did not answer" if gap_a
+            else "no GST registration",
+            f"Udyam {udyam['category'].lower()} enterprise" if udyam
+            else "Udyam registry did not answer" if gap_b
+            else "no Udyam registration",
+        ]  # fmt: skip
+        await note(case_id, "Business records read: " + "; ".join(parts), step="data",
+                   source="business")  # fmt: skip
+        return {
+            "facts": {"business": {"gst": gst, "udyam": udyam}},
+            "data_gaps": [gap for gap in (gap_a, gap_b) if gap],
+        }
+
     async def check_documents(state: CaseState) -> dict:
         """Read each file the applicant uploaded and compare it with the application."""
         case_id, app = state["case_id"], state["application"]
@@ -415,8 +453,12 @@ def build_graph(deps: Deps, checkpointer: Any):
         if not app.get("interactive") or state.get("ask_rounds", 0) >= MAX_ASK_ROUNDS:
             return {"awaiting": False}
         rule_set = await rules_for(state)
+        # A document already uploaded that passed its check is not asked for again: the
+        # underwriter weighs it against the registry that had no record.
+        checks = ((state.get("facts") or {}).get("documents") or {}).get("by_kind") or {}
+        passed = {kind: True for kind, c in checks.items() if c.get("result") == "passed"}
         requests = paperwork.document_requests(
-            state["decision"], rule_set, state.get("supplied") or {}
+            state["decision"], rule_set, (state.get("supplied") or {}) | passed
         )
         if not requests:
             # Nothing new to ask. What was asked before stays on the record for the underwriter.
@@ -648,7 +690,7 @@ def build_graph(deps: Deps, checkpointer: Any):
     def after_kyc(state: CaseState) -> list[str]:
         if state.get("status") == "unknown_customer":
             return ["close"]
-        return ["gather_bank", "gather_bureau", "gather_agri", "check_documents"]
+        return ["gather_bank", "gather_bureau", "gather_agri", "gather_business", "check_documents"]
 
     def after_decide(state: CaseState) -> str:
         return {"green": "offer", "amber": "request_documents", "decline": "decline"}[
@@ -675,6 +717,7 @@ def build_graph(deps: Deps, checkpointer: Any):
         "gather_bank": gather_bank,
         "gather_bureau": gather_bureau,
         "gather_agri": gather_agri,
+        "gather_business": gather_business,
         "check_documents": check_documents,
         "tailor": tailor,
         "decide": decide_step,
@@ -697,9 +740,11 @@ def build_graph(deps: Deps, checkpointer: Any):
     graph.add_conditional_edges(
         "kyc",
         after_kyc,
-        ["gather_bank", "gather_bureau", "gather_agri", "check_documents", "close"],
-    )
-    graph.add_edge(["gather_bank", "gather_bureau", "gather_agri", "check_documents"], "tailor")
+        ["gather_bank", "gather_bureau", "gather_agri", "gather_business", "check_documents",
+         "close"],
+    )  # fmt: skip
+    gathered = ["gather_bank", "gather_bureau", "gather_agri", "gather_business", "check_documents"]
+    graph.add_edge(gathered, "tailor")
     graph.add_edge("tailor", "decide")
     graph.add_conditional_edges("decide", after_decide, ["offer", "request_documents", "decline"])
     graph.add_conditional_edges(

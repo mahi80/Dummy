@@ -36,10 +36,18 @@ def build(esb: EsbClient) -> FastMCP:
         ),
         crop: Annotated[str | None, Field(description="Crop, for farm loans.")] = None,
         acres: Annotated[float | None, Field(description="Acres farmed, for farm loans.")] = None,
+        business_name: Annotated[str | None, Field(description="Business name, if any.")] = None,
+        annual_turnover: Annotated[
+            float | None, Field(description="Yearly turnover or income declared, in rupees.")
+        ] = None,
+        unit_kind: Annotated[str | None, Field(description="Animals or birds kept.")] = None,
+        units: Annotated[float | None, Field(description="How many animals or birds.")] = None,
     ) -> dict:
         """Find the applicant in the customer file by PAN, or open a customer. Safe to repeat."""
         body = {"name": name, "pan": pan, "mobile": mobile, "district": district,
-                "sector": sector, "crop": crop, "acres": acres}  # fmt: skip
+                "sector": sector, "crop": crop, "acres": acres, "business_name": business_name,
+                "annual_turnover": annual_turnover, "unit_kind": unit_kind,
+                "units": units}  # fmt: skip
         return await bus(esb.post("/cbs/v1/customers", case_id=case_id, json=body))
 
     @mcp.tool(annotations=READ)

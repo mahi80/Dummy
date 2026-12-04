@@ -70,6 +70,7 @@ CONSENT_TEXT = {
     "bureau": "Credit bureau report",
     "land_records": "Land records",
     "crop_registry": "Crop registry",
+    "gst": "GST returns",
 }
 
 KIND_TEXT = {
@@ -705,7 +706,9 @@ def chat_thread(case: dict, state: dict, trail: list[dict], documents: list[dict
         elif kind == "offer.made":
             terms = detail["offer"]
             how = (
-                f"You repay in {terms['installments']} {terms['repayment']} of "
+                f"You pay {terms['terms_text']}, the first payment on {day(terms['first_due'])}."
+                if terms.get("revolving")
+                else f"You repay in {terms['installments']} {terms['repayment']} of "
                 f"{inr(terms['installment'])}, the first on {day(terms['first_due'])}."
                 if terms.get("installment")
                 else f"You repay in one payment by {day(terms['due_date'])}."
@@ -824,11 +827,16 @@ def applicant_card(case: dict, state: dict) -> dict | None:
         ("District", typed.get("district"), (customer.get("address") or {}).get("district")),
     ]
     extra = [("Purpose", app.get("purpose"))]
+    money = {"asset_price", "annual_turnover", "monthly_income", "monthly_sales"}
     for key, label in (("crop", "Crop"), ("acres", "Acres claimed"), ("asset_model", "Asset"),
-                       ("asset_price", "Declared price")):  # fmt: skip
+                       ("asset_price", "Declared price"), ("business_name", "Business"),
+                       ("business_activity", "Activity"), ("annual_turnover", "Declared turnover"),
+                       ("monthly_income", "Monthly income"), ("monthly_sales", "Monthly sales"),
+                       ("unit_kind", "Animals or birds"),
+                       ("units", "Number declared")):  # fmt: skip
         if app.get(key) is not None:
             value = app[key]
-            extra.append((label, inr(value) if key == "asset_price" else
+            extra.append((label, inr(value) if key in money else
                           f"{value:g}" if isinstance(value, float) else value))  # fmt: skip
     return {
         "rows": rows,
@@ -836,4 +844,48 @@ def applicant_card(case: dict, state: dict) -> dict | None:
         "name_match": features.get("applicant_name_match"),
         "origin": customer.get("origin"),
         "customer_id": customer.get("customer_id"),
+    }
+
+
+def purpose(case: dict) -> str:
+    """What the money is for, in a few words, whatever the product."""
+    app = case.get("application") or {}
+    if case.get("crop"):
+        acres = f", {case['acres']:g} acres" if case.get("acres") else ""
+        return f"for {case['crop']}{acres}"
+    if app.get("asset_model"):
+        return f"for a {app['asset_model']}"
+    if app.get("unit_kind") and app.get("units"):
+        return f"for {float(app['units']):g} {app['unit_kind']}"
+    if app.get("business_name"):
+        return f"for {app['business_name']}"
+    return ""
+
+
+def business(state: dict) -> dict | None:
+    """GST and Udyam, as read from the registries, beside what the applicant declared."""
+    facts = state.get("facts") or {}
+    if "business" not in facts:
+        return None
+    gst = facts["business"].get("gst")
+    udyam = facts["business"].get("udyam")
+    features = (state.get("decision") or {}).get("features") or {}
+    declared = features.get("declared_turnover")
+    filings = []
+    if gst:
+        top = max((f["turnover"] for f in gst["filings"]), default=0) or 1
+        filings = [
+            {"period": f["period"], "turnover": f["turnover"], "on_time": f["filed_on_time"],
+             "height": round(40 * f["turnover"] / top, 1)}
+            for f in gst["filings"]
+        ]  # fmt: skip
+    ratio = features.get("gst_turnover_ratio")
+    return {
+        "gst": gst,
+        "udyam": udyam,
+        "declared": declared,
+        "ratio": ratio,
+        "ratio_colour": None if ratio is None else "mint" if ratio >= 0.75 else "sun",
+        "filings": filings,
+        "vintage": features.get("business_vintage_months"),
     }

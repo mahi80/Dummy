@@ -55,7 +55,14 @@ async def test_seeding_inserts_the_bundled_rules_once(mongo_rules):
     assert await mongo_rules.seed() == 0
     active = await mongo_rules.active("crop-loan")
     assert active["_id"] == "crop-loan:2" and active["params"]["collateral_free_cap"] == 200_000
-    assert {rs["product"] for rs in await mongo_rules.products()} == {"crop-loan", "tractor-loan"}
+    assert {rs["product"] for rs in await mongo_rules.products()} == {
+        "crop-loan",
+        "tractor-loan",
+        "dairy-poultry",
+        "sme-working-capital",
+        "mudra",
+        "kirana-working-capital",
+    }
 
 
 async def test_seeding_never_overwrites_a_rule_set_edited_in_the_database(mongo_rules):

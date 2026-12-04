@@ -102,6 +102,29 @@ class CropSown:
 
 
 @dataclass
+class GstFiling:
+    period: str  # "2026-11"
+    turnover: float
+    filed_on_time: bool
+
+
+@dataclass
+class Business:
+    """A borrower's business: its GST registration and its Udyam (MSME) registration."""
+
+    pan: str
+    legal_name: str
+    trade_name: str
+    activity: str
+    started_on: str
+    gstin: str | None  # None: not registered for GST
+    gst_status: str = "Active"
+    filings: list[GstFiling] = field(default_factory=list)
+    udyam_no: str | None = None
+    udyam_category: str | None = None  # "Micro" | "Small" | "Medium"
+
+
+@dataclass
 class World:
     """State of every mocked system of truth. The systems mutate it in place."""
 
@@ -111,6 +134,7 @@ class World:
     watchlist: set[str] = field(default_factory=set)  # PANs on the negative list
     bureau: dict[str, BureauReport] = field(default_factory=dict)  # by PAN
     land: dict[str, LandRecord] = field(default_factory=dict)  # by farmer ID
+    businesses: dict[str, Business] = field(default_factory=dict)  # by PAN
     crops: dict[str, list[CropSown]] = field(default_factory=dict)  # by farmer ID
     scale_of_finance: dict[tuple[str, str, str], int] = field(default_factory=dict)
     # Farmer IDs for which the land-records rail answers 503, to rehearse an outage.

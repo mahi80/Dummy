@@ -65,6 +65,38 @@
 </section>
 {% endif %}
 
+{% if business %}
+<section class="tile" aria-labelledby="biz-h">
+  <h2 id="biz-h">Business records <span class="hint">GST network and Udyam registry</span></h2>
+  {% if business.gst %}
+  <dl class="pairs">
+    <dt>GSTIN</dt><dd><span class="ident">{{ business.gst.gstin }}</span> {{ business.gst.status }}</dd>
+    <dt>Legal name</dt><dd>{{ business.gst.legal_name }}{% if business.gst.trade_name and business.gst.trade_name != business.gst.legal_name %} <span class="hint">trading as {{ business.gst.trade_name }}</span>{% endif %}</dd>
+    <dt>Turnover, 12 months</dt><dd>{{ business.gst.turnover_12m | inr }}{% if business.declared %} <span class="hint">against {{ business.declared | inr }} declared</span>{% endif %}{% if business.ratio is not none %} <span class="pill {{ business.ratio_colour }}">{{ "%.0f" | format(business.ratio * 100) }}% of declared</span>{% endif %}</dd>
+    <dt>Returns on time</dt><dd>{{ "%.0f" | format(business.gst.on_time_share * 100) }}%</dd>
+    <dt>Registered</dt><dd>{{ business.gst.registered_on | day }}</dd>
+  </dl>
+  {% if business.filings %}
+  <svg class="gst-bars" viewBox="0 0 {{ business.filings | length * 10 }} 44" role="img" aria-label="Monthly GST turnover; late returns in a different colour">
+    {% for f in business.filings %}<rect class="{{ 'bar-ok' if f.on_time else 'bar-late' }}" x="{{ loop.index0 * 10 + 1 }}" y="{{ 42 - f.height }}" width="8" height="{{ f.height }}"><title>{{ f.period }}: {{ f.turnover | inr }}{{ "" if f.on_time else ", filed late" }}</title></rect>{% endfor %}
+  </svg>
+  <p class="hint">Monthly turnover on GST returns, oldest on the left. Late returns are yellow.</p>
+  {% endif %}
+  {% else %}
+  <p><span class="pill sun">No GST registration</span> The GST network has no registration on this PAN.</p>
+  {% endif %}
+  {% if business.udyam %}
+  <dl class="pairs">
+    <dt>Udyam</dt><dd><span class="ident">{{ business.udyam.udyam_no }}</span> {{ business.udyam.category }} enterprise</dd>
+    <dt>Enterprise</dt><dd>{{ business.udyam.enterprise_name }}, {{ business.udyam.activity | lower }}</dd>
+    <dt>Started</dt><dd>{{ business.udyam.started_on | day }}{% if business.vintage is not none %} <span class="hint">{{ (business.vintage // 12) }} years {{ business.vintage % 12 }} months</span>{% endif %}</dd>
+  </dl>
+  {% else %}
+  <p><span class="pill sun">No Udyam registration</span> The Udyam registry has no enterprise on this PAN.</p>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if doc_checks %}
 <section class="tile" aria-labelledby="checks-h">
   <h2 id="checks-h">Documents the applicant uploaded</h2>

@@ -32,6 +32,15 @@ def _add_years(day: date, years: int) -> date:
         return day.replace(year=day.year + years, day=28)
 
 
+def _declared_turnover(app: dict[str, Any]) -> float | None:
+    if app.get("annual_turnover"):
+        return float(app["annual_turnover"])
+    for key in ("monthly_income", "monthly_sales"):
+        if app.get(key):
+            return float(app[key]) * 12
+    return None
+
+
 def derive_features(
     application: dict[str, Any],
     facts: dict[str, Any],
@@ -77,6 +86,21 @@ def derive_features(
     quoted = quote.get("price") if quote else None
     tolerance = params.get("quote_tolerance_pct", 5) / 100
 
+    # Business records (GST and Udyam), for products that lend to a business.
+    business = facts.get("business")
+    gst = (business or {}).get("gst")
+    udyam = (business or {}).get("udyam")
+    declared = _declared_turnover(application)
+    gst_turnover = gst["turnover_12m"] if gst else None
+    started = (udyam or {}).get("started_on") or (gst or {}).get("registered_on")
+    gst_doc = (docs.get("by_kind") or {}).get("gst_return")
+    passbook = (docs.get("by_kind") or {}).get("milk_society_passbook")
+    units = float(application["units"]) if application.get("units") else None
+    seen_units = None
+    if passbook and passbook.get("fields", {}).get("animals"):
+        found = re.search(r"[0-9]+(?:\.[0-9]+)?", passbook["fields"]["animals"])
+        seen_units = float(found.group()) if found else None
+
     bureau_found = bool(bureau and bureau.get("found"))
     annual_credits = account["total_credits"] if account else None
 
@@ -95,6 +119,28 @@ def derive_features(
         "asset_price_verified": quoted,
         "quotation_price_matches": (
             abs(quoted - asset_price) <= asset_price * tolerance if quoted and asset_price else None
+        ),
+        # Business
+        "declared_turnover": declared,
+        "gst_found": (gst is not None) if business is not None else None,
+        "gst_turnover_12m": gst_turnover,
+        "gst_on_time_share": gst["on_time_share"] if gst else None,
+        "gst_turnover_ratio": (
+            round(gst_turnover / declared, 2) if gst_turnover is not None and declared else None
+        ),
+        "gst_return_turnover": gst_doc.get("turnover") if gst_doc else None,
+        "udyam_found": (udyam is not None) if business is not None else None,
+        "udyam_category": udyam["category"] if udyam else None,
+        "business_vintage_months": (
+            months_between(date.fromisoformat(started), today) if started else None
+        ),
+        "business_name": application.get("business_name"),
+        # Animals
+        "unit_kind": application.get("unit_kind"),
+        "units_claimed": units,
+        "units_verified": min(units, seen_units) if units and seen_units is not None else None,
+        "units_shortfall": (
+            max(0.0, units - seen_units) if units and seen_units is not None else None
         ),
         # KYC
         "watchlist_hit": screening["hit"] if screening else None,

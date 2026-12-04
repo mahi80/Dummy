@@ -67,7 +67,16 @@ def tailor(
     ref = option.get("policy_ref") or repayment.get("policy_ref")
     choices: list[dict] = []
 
-    if option["plan"] == "harvest_bullet":
+    if option["plan"] == "revolving":
+        why = (
+            "Sales come in steadily, so a running limit that you draw and repay as stock turns "
+            "over costs less than a term loan: interest is charged only on what is drawn."
+            if pattern == "steady"
+            else "Working capital for a business is a running limit, renewed each year."
+        )
+        choices.append({"choice": "Cash credit limit, renewed every year", "why": why,
+                         "policy_ref": ref})  # fmt: skip
+    elif option["plan"] == "harvest_bullet":
         season = application.get("season", "rabi")
         due = (rule_set["params"].get("due_dates") or {}).get(season)
         when = f"{calendar.month_name[int(due[:2])]} {int(due[3:])}" if due else "a year out"

@@ -1,0 +1,564 @@
+{
+  "_id": "kirana-working-capital:1",
+  "product": "kirana-working-capital",
+  "version": 1,
+  "status": "active",
+  "title": "Kirana and retail working capital: simulated credit policy",
+  "approved_by": "Credit policy committee (simulated)",
+  "effective_from": "2026-12-04",
+  "params": {
+    "limit_rounding": 1000,
+    "green_score": 65,
+    "decline_score": 40,
+    "name_match_min": 0.8,
+    "name_match_hard_min": 0.5,
+    "kyc_update_years": {
+      "high": 2,
+      "medium": 8,
+      "low": 10
+    },
+    "cooling_off_days": 3,
+    "collateral_free_cap": 500000,
+    "processing_fee_pct": 0.5,
+    "tenor_months": 24,
+    "turnover_share": 0.2,
+    "turnover_ratio_min": 0.75,
+    "bank_turnover_ok": true,
+    "renewal_months": 12
+  },
+  "scorecard": [
+    {
+      "id": "bureau_score",
+      "label": "Bureau score",
+      "fact": "bureau_score",
+      "max": 25,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 8,
+          "reason": "THIN_FILE",
+          "text": "No credit bureau history"
+        },
+        {
+          "op": "gte",
+          "value": 750,
+          "points": 25
+        },
+        {
+          "op": "gte",
+          "value": 700,
+          "points": 18
+        },
+        {
+          "op": "gte",
+          "value": 650,
+          "points": 10
+        },
+        {
+          "points": 0,
+          "reason": "LOW_BUREAU_SCORE",
+          "text": "Bureau score is below 650"
+        }
+      ]
+    },
+    {
+      "id": "bureau_conduct",
+      "label": "Repayment record at other lenders",
+      "fact": "bureau_max_dpd_24m",
+      "max": 15,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 8
+        },
+        {
+          "op": "lte",
+          "value": 0,
+          "points": 15
+        },
+        {
+          "op": "lte",
+          "value": 30,
+          "points": 8,
+          "reason": "PAST_DELAYS",
+          "text": "Payments up to 30 days late in the last two years"
+        },
+        {
+          "points": 0,
+          "reason": "PAST_DELINQUENCY",
+          "text": "Payments more than 30 days late in the last two years"
+        }
+      ]
+    },
+    {
+      "id": "vintage",
+      "label": "Relationship with the bank",
+      "fact": "vintage_months",
+      "max": 10,
+      "bins": [
+        {
+          "op": "gte",
+          "value": 60,
+          "points": 10
+        },
+        {
+          "op": "gte",
+          "value": 24,
+          "points": 7
+        },
+        {
+          "op": "gte",
+          "value": 12,
+          "points": 3
+        },
+        {
+          "points": 0,
+          "reason": "SHORT_RELATIONSHIP",
+          "text": "Customer for less than a year"
+        }
+      ]
+    },
+    {
+      "id": "regularity",
+      "label": "Regular account credits",
+      "fact": "months_with_credits",
+      "max": 15,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 0
+        },
+        {
+          "op": "gte",
+          "value": 10,
+          "points": 15
+        },
+        {
+          "op": "gte",
+          "value": 6,
+          "points": 8
+        },
+        {
+          "points": 2,
+          "reason": "IRREGULAR_INFLOWS",
+          "text": "Credits in fewer than six of the last twelve months"
+        }
+      ]
+    },
+    {
+      "id": "inflow_cover",
+      "label": "Yearly inflows against the loan",
+      "fact": "inflow_cover",
+      "max": 10,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 0
+        },
+        {
+          "op": "gte",
+          "value": 2,
+          "points": 10
+        },
+        {
+          "op": "gte",
+          "value": 1,
+          "points": 5
+        },
+        {
+          "points": 0,
+          "reason": "LOW_INFLOW_COVER",
+          "text": "Yearly account inflows are smaller than the loan"
+        }
+      ]
+    },
+    {
+      "id": "bank_conduct",
+      "label": "Conduct of loans with the bank",
+      "fact": "bank_max_dpd_12m",
+      "max": 10,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 4
+        },
+        {
+          "op": "lte",
+          "value": 0,
+          "points": 10
+        },
+        {
+          "op": "lte",
+          "value": 30,
+          "points": 4,
+          "reason": "BANK_LOAN_DELAYS",
+          "text": "Late payments on a loan with the bank"
+        },
+        {
+          "points": 0
+        }
+      ]
+    },
+    {
+      "id": "gst_discipline",
+      "label": "GST returns filed on time",
+      "fact": "gst_on_time_share",
+      "max": 10,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 5
+        },
+        {
+          "op": "gte",
+          "value": 0.9,
+          "points": 10
+        },
+        {
+          "op": "gte",
+          "value": 0.75,
+          "points": 6
+        },
+        {
+          "points": 0,
+          "reason": "LATE_GST_RETURNS",
+          "text": "Many GST returns were filed late"
+        }
+      ]
+    },
+    {
+      "id": "business_vintage",
+      "label": "Years in business",
+      "fact": "business_vintage_months",
+      "max": 5,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 2
+        },
+        {
+          "op": "gte",
+          "value": 60,
+          "points": 5
+        },
+        {
+          "op": "gte",
+          "value": 24,
+          "points": 3
+        },
+        {
+          "points": 0,
+          "reason": "NEW_BUSINESS",
+          "text": "Business is less than two years old"
+        }
+      ]
+    }
+  ],
+  "hard_stops": [
+    {
+      "id": "WATCHLIST_HIT",
+      "policy_ref": "CP-3.1",
+      "text": "Applicant matches a sanctions or negative-list entry",
+      "customer_text": "We could not complete the checks this application needs",
+      "when": {
+        "fact": "watchlist_hit",
+        "op": "eq",
+        "value": true
+      }
+    },
+    {
+      "id": "BUREAU_WRITE_OFF",
+      "policy_ref": "CP-3.2",
+      "text": "A loan was written off at another lender in the last 24 months",
+      "when": {
+        "fact": "bureau_written_off_24m",
+        "op": "eq",
+        "value": true
+      }
+    },
+    {
+      "id": "BANK_LOAN_NPA",
+      "policy_ref": "CP-3.3",
+      "text": "An existing loan with the bank is more than 90 days overdue",
+      "when": {
+        "fact": "bank_max_dpd_12m",
+        "op": "gt",
+        "value": 90
+      }
+    },
+    {
+      "id": "KYC_NAME_MISMATCH",
+      "policy_ref": "CP-3.4",
+      "text": "Name on the central KYC record does not match the bank's record",
+      "when": {
+        "all": [
+          {
+            "fact": "ckyc_found",
+            "op": "eq",
+            "value": true
+          },
+          {
+            "fact": "kyc_name_match",
+            "op": "lt",
+            "param": "name_match_hard_min"
+          }
+        ]
+      }
+    },
+    {
+      "id": "SCORE_BELOW_CUTOFF",
+      "policy_ref": "CP-5.3",
+      "text": "Credit score is below the cut-off",
+      "when": {
+        "all": [
+          {
+            "fact": "data_gap_count",
+            "op": "eq",
+            "value": 0
+          },
+          {
+            "fact": "score",
+            "op": "lt",
+            "param": "decline_score"
+          }
+        ]
+      }
+    }
+  ],
+  "referrals": [
+    {
+      "id": "DATA_GAP",
+      "policy_ref": "CP-6.1",
+      "text": "A data source was unavailable or held no record, so the file is incomplete",
+      "when": {
+        "fact": "data_gap_count",
+        "op": "gt",
+        "value": 0
+      }
+    },
+    {
+      "id": "CKYC_NOT_FOUND",
+      "policy_ref": "CP-2.5",
+      "text": "The central KYC registry holds no record for the applicant",
+      "ask_for": "kyc_proof",
+      "when": {
+        "fact": "ckyc_found",
+        "op": "eq",
+        "value": false
+      }
+    },
+    {
+      "id": "KYC_UPDATE_DUE",
+      "policy_ref": "CP-2.3",
+      "text": "Periodic KYC update is overdue",
+      "when": {
+        "fact": "kyc_update_due",
+        "op": "eq",
+        "value": true
+      },
+      "ask_for": "kyc_proof"
+    },
+    {
+      "id": "HIGH_RISK_CUSTOMER",
+      "policy_ref": "CP-2.4",
+      "text": "Customer is rated high risk for KYC",
+      "when": {
+        "fact": "kyc_risk",
+        "op": "eq",
+        "value": "high"
+      }
+    },
+    {
+      "id": "SCORE_GREY_ZONE",
+      "policy_ref": "CP-5.3",
+      "text": "Credit score is in the review band",
+      "when": {
+        "all": [
+          {
+            "fact": "score",
+            "op": "gte",
+            "param": "decline_score"
+          },
+          {
+            "fact": "score",
+            "op": "lt",
+            "param": "green_score"
+          }
+        ]
+      }
+    },
+    {
+      "id": "DOC_CHECK_FAILED",
+      "policy_ref": "CP-2.6",
+      "text": "A document the applicant uploaded does not match the application or the bank's records",
+      "when": {
+        "fact": "doc_checks_failed",
+        "op": "gt",
+        "value": 0
+      }
+    },
+    {
+      "id": "NAME_DIFFERS_FROM_RECORD",
+      "policy_ref": "CP-2.2",
+      "text": "The name given in the application differs from the name on the bank's record",
+      "when": {
+        "fact": "applicant_name_match",
+        "op": "lt",
+        "param": "name_match_min"
+      }
+    },
+    {
+      "id": "TURNOVER_NOT_SUPPORTED",
+      "policy_ref": "MS-1.4",
+      "text": "Turnover on the GST returns is well below the turnover in the application",
+      "ask_for": "gst_return",
+      "when": {
+        "fact": "gst_turnover_ratio",
+        "op": "lt",
+        "param": "turnover_ratio_min"
+      }
+    },
+    {
+      "id": "GST_FILING_IRREGULAR",
+      "policy_ref": "MS-1.5",
+      "text": "Fewer than three in four GST returns were filed on time",
+      "when": {
+        "fact": "gst_on_time_share",
+        "op": "lt",
+        "value": 0.75
+      }
+    },
+    {
+      "id": "ABOVE_COLLATERAL_FREE_CAP",
+      "policy_ref": "MS-4.4",
+      "text": "Limit is above five lakh rupees, so it needs a credit guarantee",
+      "when": {
+        "fact": "requested_amount",
+        "op": "gt",
+        "param": "collateral_free_cap"
+      }
+    }
+  ],
+  "pricing": [
+    {
+      "when": {
+        "fact": "score",
+        "op": "gte",
+        "value": 80
+      },
+      "annual_rate_pct": 11.0
+    },
+    {
+      "when": {
+        "fact": "score",
+        "op": "gte",
+        "value": 65
+      },
+      "annual_rate_pct": 12.0
+    },
+    {
+      "annual_rate_pct": 13.0
+    }
+  ],
+  "documents": {
+    "kyc_proof": {
+      "label": "Identity and address proof",
+      "hint": "A current officially valid document, such as a voter ID, passport or driving licence."
+    },
+    "pan_card": {
+      "label": "PAN card",
+      "hint": "A copy of your PAN card."
+    },
+    "gst_return": {
+      "label": "GST return summary",
+      "hint": "The annual summary of your GST returns (GSTR-3B), with your GSTIN and turnover."
+    },
+    "udyam_certificate": {
+      "label": "Udyam registration certificate",
+      "hint": "The Udyam certificate for your enterprise."
+    },
+    "milk_society_passbook": {
+      "label": "Milk society passbook",
+      "hint": "Passbook pages showing milk poured and payments received."
+    }
+  },
+  "gap_documents": {
+    "central KYC record": "kyc_proof",
+    "GST records": "gst_return",
+    "Udyam registry": "udyam_certificate"
+  },
+  "offering": {
+    "name": "Kirana working capital",
+    "tagline": "A limit for stocking your shop, sized on your UPI and GST sales",
+    "sectors": [
+      "kirana"
+    ],
+    "purposes": [
+      "stock",
+      "restock",
+      "inventory",
+      "festive",
+      "diwali",
+      "goods",
+      "groceries",
+      "fridge",
+      "working capital",
+      "wholesale"
+    ],
+    "amount_min": 50000,
+    "amount_max": 1000000,
+    "season": "annual",
+    "data_needs": [
+      "bank",
+      "bureau",
+      "business"
+    ],
+    "consents": [
+      "bank_data",
+      "ckyc",
+      "bureau",
+      "gst"
+    ],
+    "fields": [
+      {
+        "key": "business_name",
+        "ask": "What is the name of your shop?",
+        "type": "text",
+        "max_length": 80
+      },
+      {
+        "key": "monthly_sales",
+        "ask": "Roughly how much does the shop sell in a month, in rupees?",
+        "type": "amount",
+        "min": 20000,
+        "max": 5000000
+      }
+    ],
+    "upfront_documents": [
+      "pan_card",
+      "aadhaar_card",
+      "udyam_certificate"
+    ],
+    "policy": "policy-msme-lending"
+  },
+  "limit": {
+    "method": "turnover",
+    "policy_ref": "MS-4.2"
+  },
+  "repayment": {
+    "policy_ref": "MS-4.3",
+    "options": [
+      {
+        "plan": "revolving",
+        "when": "steady",
+        "policy_ref": "MS-4.3"
+      },
+      {
+        "plan": "installments",
+        "every_months": 1,
+        "when": "any",
+        "policy_ref": "MS-4.5"
+      }
+    ]
+  }
+}

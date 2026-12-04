@@ -31,7 +31,7 @@ async def consent(platform, *data_types: str, days: int = 30, case_id: str = CAS
 
 async def test_the_gateway_knows_every_tool_and_what_each_may_do(platform):
     tools = {(tool.server, tool.name): tool for tool in platform.gateway.tools}
-    assert len(tools) == 13
+    assert len(tools) == 15
     writers = {name for (_, name), tool in tools.items() if not tool.read_only}
     assert writers == {"book_loan", "disburse_loan", "open_customer"}
     needs_consent = {name: tool.consent for (_, name), tool in tools.items() if tool.consent}
@@ -40,6 +40,7 @@ async def test_the_gateway_knows_every_tool_and_what_each_may_do(platform):
         "get_bureau_report": "bureau",
         "get_land_record": "land_records",
         "get_crop_sown": "crop_registry",
+        "get_gst_profile": "gst",
     }
 
 
@@ -60,7 +61,7 @@ async def test_an_agent_is_refused_every_write_tool(platform):
 
 async def test_the_tools_handed_to_an_agent_are_read_only_and_audited(platform):
     tools = {tool.name: tool for tool in platform.gateway.agent_tools(CASE)}
-    assert len(tools) == 10
+    assert len(tools) == 12
     assert not any(name.endswith(("disburse_loan", "book_loan")) for name in tools)
 
     customer = await tools["core_banking__get_customer"].ainvoke({"customer_id": "CUST-0001"})

@@ -1,6 +1,6 @@
 """The simulated policy library.
 
-Three short documents, written for this simulation and for no real bank. Their
+Short documents, written for this simulation and for no real bank. Their
 clause numbers are the `policy_ref` values in the rule set, so an underwriter can
 go from a reason on a case to the clause behind it.
 """
@@ -268,6 +268,161 @@ POLICY_LIBRARY: list[dict] = [
                 "FM-5.3",
                 "Pricing",
                 "The interest rate follows the credit score of the application: 9.5 per cent a year from a score of 80, 10.25 per cent from 65, and 11 per cent below.",
+            ),
+        ],
+    },
+    {
+        "doc_id": "policy-animal-husbandry",
+        "title": "Dairy and poultry working capital policy (simulated)",
+        "file": "policy/animal-husbandry-policy.pdf",
+        "clauses": [
+            (
+                "AH-1.1",
+                "Purpose",
+                "This policy governs working capital for farmers who keep milch animals or poultry: feed, fodder, vet care, insurance and small repairs to sheds.",
+            ),
+            (
+                "AH-2.1",
+                "Consent",
+                "Bank account data, the central KYC record and a credit bureau report are read only with the applicant's consent for this application.",
+            ),
+            (
+                "AH-3.1",
+                "Proof of animals",
+                "The number of animals or birds is taken from the application and checked against the dairy co-operative passbook or the poultry integrator's statement, where one is uploaded.",
+            ),
+            (
+                "AH-3.2",
+                "Passbook shortfall",
+                "If the passbook shows fewer animals in milk than the application claims, the limit uses the passbook figure and an underwriter reviews the case.",
+            ),
+            (
+                "AH-4.1",
+                "Repayment",
+                "Milk and egg income arrives every week or ten days, so the loan is repaid in monthly instalments over up to 24 months.",
+            ),
+            (
+                "AH-5.1",
+                "Limit",
+                "The limit is the working capital for each animal or bird a year, at the rates in the rule set, plus ten per cent for upkeep. It may not exceed half of the yearly inflows into the account.",
+            ),
+            (
+                "AH-5.2",
+                "Security",
+                "Up to two lakh rupees is lent without security. Above that, the animals are hypothecated and an underwriter approves.",
+            ),
+            (
+                "AH-5.3",
+                "Pricing",
+                "Prompt payers get the subvented rate of 7 per cent a year from a score of 80; 8.5 per cent from 65; 9.5 per cent below.",
+            ),
+        ],
+    },
+    {
+        "doc_id": "policy-msme-lending",
+        "title": "MSME lending policy: SME working capital, Mudra and kirana (simulated)",
+        "file": "policy/msme-lending-policy.pdf",
+        "clauses": [
+            (
+                "MS-1.1",
+                "Purpose",
+                "This policy governs loans to micro, small and medium enterprises: cash credit for registered SMEs, Mudra loans for micro businesses, and working capital for kirana shops.",
+            ),
+            (
+                "MS-1.2",
+                "Consent",
+                "GST returns are read only with the applicant's consent for this application. The Udyam registry is public and needs no consent.",
+            ),
+            (
+                "MS-1.3",
+                "Business records",
+                "The bank reads the GST profile and the Udyam registration for the applicant's PAN. A business with no GST registration may still borrow where the product allows it, on its bank inflows.",
+            ),
+            (
+                "MS-1.4",
+                "Turnover cross-check",
+                "If the turnover on the GST returns is less than three quarters of the turnover in the application, the lower figure is used and an underwriter reviews the case.",
+            ),
+            (
+                "MS-1.5",
+                "Filing discipline",
+                "Where fewer than three in four GST returns in the last year were filed on time, an underwriter reviews the case.",
+            ),
+            (
+                "MS-2.1",
+                "SME working capital: product",
+                "A cash credit limit for stock and receivables, for enterprises registered under GST and Udyam.",
+            ),
+            (
+                "MS-2.2",
+                "GST registration",
+                "An SME applicant must be registered under GST. If no registration is found for the PAN, the applicant is asked for the GST return summary and an underwriter reviews it.",
+            ),
+            (
+                "MS-2.3",
+                "Udyam registration",
+                "An SME applicant must hold a Udyam registration. If none is found, the applicant is asked for the certificate.",
+            ),
+            ("MS-2.4", "Vintage", "The business should have run for at least two years."),
+            (
+                "MS-2.5",
+                "Limit",
+                "The limit is twenty per cent of the yearly turnover: the lower of the turnover the applicant gives and the turnover on the GST returns.",
+            ),
+            (
+                "MS-2.6",
+                "Security",
+                "Up to ten lakh rupees is lent without collateral. Above that, a credit guarantee or collateral is needed and an underwriter approves.",
+            ),
+            (
+                "MS-2.7",
+                "Renewal",
+                "Interest is served every month on the amount drawn. The limit is reviewed and renewed every twelve months.",
+            ),
+            (
+                "MS-3.1",
+                "Mudra: product",
+                "A collateral-free loan for a non-farm micro business, in three tiers: Shishu up to fifty thousand rupees, Kishore up to five lakh and Tarun up to ten lakh.",
+            ),
+            (
+                "MS-3.2",
+                "Mudra: limit",
+                "The limit is the lower of the tier's ceiling and what thirty per cent of the business's yearly income can repay over three years.",
+            ),
+            (
+                "MS-3.3",
+                "Mudra: repayment",
+                "Mudra loans are repaid in monthly instalments over up to three years.",
+            ),
+            (
+                "MS-3.4",
+                "Mudra: seasonal businesses",
+                "Where the business's income is seasonal, instalments fall every quarter instead.",
+            ),
+            (
+                "MS-4.1",
+                "Kirana: product",
+                "Working capital for a retail shop's stock. A shop that is not registered under GST may borrow on its bank and UPI inflows.",
+            ),
+            (
+                "MS-4.2",
+                "Kirana: limit",
+                "The limit is twenty per cent of the yearly sales: the lower of the sales the applicant gives and the sales seen on GST returns or, without GST, in the account.",
+            ),
+            (
+                "MS-4.3",
+                "Kirana: running limit",
+                "A shop whose sales arrive steadily gets a cash credit limit renewed every year.",
+            ),
+            (
+                "MS-4.4",
+                "Kirana: security",
+                "Up to five lakh rupees is lent without a credit guarantee.",
+            ),
+            (
+                "MS-4.5",
+                "Kirana: instalments",
+                "A shop with uneven sales repays in monthly instalments over up to two years.",
             ),
         ],
     },
