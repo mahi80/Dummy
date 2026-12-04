@@ -13,6 +13,13 @@ sides in one app:
   repayment schedule, the policy clause behind each reason and the audit trail.
   They approve, change the amount, or reject, and the applicant sees it in the chat.
 
+**Live demo:** <https://agrisim-6wwb.onrender.com>. Sign in with any Google account
+to apply; the free plan sleeps when idle, so the first visit takes about a minute.
+
+**Built with:** Next.js, TypeScript, Tailwind CSS and shadcn/ui for the app;
+FastAPI for the API; LangGraph for the journey; FastMCP servers behind a simulated
+enterprise service bus; PostgreSQL with pgvector; MongoDB for the rules.
+
 Six products, each a rule set in MongoDB:
 
 | Product | For | Limit | Repayment |
@@ -58,7 +65,7 @@ greenfield platform that connects to the bank's systems and outside sources.
 | Controls and regulation | Consent per purpose before any data is read; Key Fact Statement and cooling-off before booking; human review of every referral; agents are refused the tools that write; every step and tool call in a hash-chained audit log; each reason cites its policy clause. Shaped on Indian digital-lending practice, simplified. | `journey/gateway.py`, `stores/`, `documents/policy_texts.py` |
 | Straight-through KYC | PAN onboarding, central KYC lookup, name match, watchlist screening and periodic-update checks run automatically; uploaded PAN and Aadhaar are read and matched. Only exceptions go to a person. | `journey/graph.py` (`onboard`, `kyc`), `documents/kinds.py` |
 | Straight-through loan approval | Green lane: offer, acceptance, booking and payout with no person. Amber goes to the underwriter desk with the memo, the evidence and the reasons; decline gives reasons and offers a review. | `journey/graph.py`, `web/` |
-| A greenfield platform | A stack of its own: FastAPI and HTMX console, LangGraph journey, PostgreSQL with pgvector, MongoDB for rules, files for PDFs, all in Docker Compose. | `docker-compose.yml` |
+| A greenfield platform | A stack of its own: a Next.js app, a FastAPI JSON API, LangGraph journey, PostgreSQL with pgvector, MongoDB for rules, files for PDFs, all in Docker Compose. | `docker-compose.yml` |
 | Connecting to the bank and outside sources | The journey reaches every system through MCP servers, and they reach it only through an enterprise service bus with a catalogue, an access list per caller and consent headers. Replacing a simulated system with a real adapter behind the bus changes nothing above it. | `mcp_servers/`, `esb/app.py` |
 
 Not covered yet: real bank and bureau integrations, a credit model trained on
@@ -105,11 +112,13 @@ the reasons behind the main design choices.
 | Rules | Scorecard, hard stops, referrals, pricing, document requests, as data | MongoDB |
 | Database and vector store | Cases, consents, audit log, policy passages | PostgreSQL with pgvector |
 | Documents | Policy PDFs, credit memo, Key Fact Statement, sanction letter, applicant uploads | Flat files, checksums in PostgreSQL |
-| Applicant chat | Questions, product recommendation, dummy documents, uploads, consent, then the journey's progress | FastAPI, HTMX; an LLM when `AGRISIM_LLM` is set |
+| App | Applicant chat (recommendation, documents, consent, offer with a harvest calendar) and underwriter desk, queue, case page, rules, policy and systems | Next.js (App Router), TypeScript, Tailwind CSS, shadcn/ui, SWR |
+| API | Every page and action as JSON for the app, sign-in, documents | FastAPI; an LLM for the chat when `AGRISIM_LLM` is set |
 | Document checks | Reads each uploaded PDF and compares name, PAN, land area, price, model, GSTIN, turnover and animals with the application | pypdf |
 | Tailoring | Times repayments to the account's monthly inflows; lists other products that fit | Rules as data |
-| Console | Desk, underwriter queue, case page with CIBIL and document panels, products and rules, policy search, systems | FastAPI, Jinja, HTMX |
-| Sign-in | Two doors, applicant and underwriter; any Google account, or a demo sign-in when no Google client is set | OpenID Connect |
+| Classic console | The same screens server-rendered, kept as a fallback on port 8000 | FastAPI, Jinja, HTMX |
+| Sign-in | Two doors, applicant and underwriter; any Google account, underwriters from a named list, or a demo sign-in when no Google client is set | OpenID Connect |
+| Agent controls | Read-only tools for agents, consent per data type, checked model output, hash-chained audit: see [docs/AGENT_CONTROLS.md](docs/AGENT_CONTROLS.md) | Gateway, bus access list, PostgreSQL triggers |
 
 ## The app
 
@@ -127,7 +136,8 @@ shadcn/ui components) in [`web-next/`](web-next). It has the same two sides:
 It holds no data of its own. Every page reads the FastAPI console's JSON API (the
 same pages and actions as the console, under `/api`), and Next.js passes `/api`,
 `/auth` and `/documents` through to it, so the sign-in cookie stays on one origin.
-The original HTMX console still runs at <http://localhost:8000>.
+The older server-rendered console (FastAPI templates) still runs at
+<http://localhost:8000> as a fallback; the app is the front end to use.
 
 | Sign in | Applicant's offer |
 |---|---|
@@ -549,6 +559,10 @@ are dropped afterwards. Without a server, the MongoDB tests run on a stand-in.
 
 ## Credits
 
+The app uses [Next.js](https://nextjs.org), [Tailwind CSS](https://tailwindcss.com),
+[shadcn/ui](https://ui.shadcn.com) patterns on [Radix UI](https://www.radix-ui.com),
+[Lucide](https://lucide.dev) icons, and the Bricolage Grotesque and Figtree typefaces
+(SIL Open Font License) through Fontsource. The classic console vendors
 [htmx](https://htmx.org) (0BSD) and the [Anek Latin](https://github.com/EkType/Anek)
-typeface by Ek Type (SIL Open Font License) are vendored under
-`src/agrisim/web/static`, with their licences beside them.
+typeface by Ek Type (SIL Open Font License) under `src/agrisim/web/static`, with
+their licences beside them.
