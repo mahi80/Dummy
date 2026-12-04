@@ -15,6 +15,18 @@ three places: the applicant sends documents, the underwriter approves or rejects
 and the applicant accepts the offer. Everything that happens is written to an
 append-only, hash-chained audit log.
 
+
+## The Next.js app
+
+People use a Next.js app (`web-next/`: App Router, TypeScript, Tailwind CSS and
+shadcn/ui components). It keeps no data and makes no decision. Each page is a
+client component that reads the console's JSON API with SWR and polls while a case
+is moving; each action is a POST with the session's CSRF token. The console serves
+every page and action twice: as HTML for the HTMX console, and under `/api` as the
+same context in JSON, so the two front ends cannot drift apart. Next.js passes
+`/api`, `/auth` and `/documents` through to the console, so the session cookie,
+Google sign-in and document downloads all stay on one origin.
+
 ## Components
 
 ```mermaid

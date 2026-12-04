@@ -19,7 +19,9 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
@@ -66,6 +68,55 @@ SECURITY_HEADERS = {
 
 class NotFound(Exception):
     pass
+
+
+def wants_json(request: Request) -> bool:
+    """The Next.js front end calls every page and action under /api and reads JSON."""
+    return request.url.path.startswith("/api/")
+
+
+def _for_case(case: dict) -> dict:
+    return case | {
+        "status_text": view.status_text(case),
+        "purpose": view.purpose(case),
+        "colour": view.colour_of(case),
+    }
+
+
+def api_payload(name: str, context: dict) -> Any:
+    """A page's template context as JSON, with the bits templates work out on the fly."""
+    ctx = {k: v for k, v in context.items() if k not in ("settings", "request")}
+    ctx["page"] = name.removesuffix(".html").lstrip("_")
+    if isinstance(ctx.get("case"), dict):
+        ctx["case"] = _for_case(ctx["case"])
+    for key in ("cases", "mine", "rows"):
+        if isinstance(ctx.get(key), list):
+            ctx[key] = [_for_case(c) if isinstance(c, dict) and "status" in c else c
+                        for c in ctx[key]]  # fmt: skip
+    for column in ctx.get("columns") or []:
+        column["cases"] = [_for_case(c) for c in column.get("cases", [])]
+    state = ctx.get("state")
+    if isinstance(state, dict) and state.get("memo"):
+        ctx["memo_html"] = str(memo_html(state["memo"]))
+    rule_set = ctx.get("rule_set")
+    if isinstance(rule_set, dict):
+        params = rule_set.get("params") or {}
+        rule_set = dict(rule_set)
+        for kind in ("hard_stops", "referrals"):
+            rule_set[kind] = [r | {"when_text": view.describe_condition(r.get("when"), params)}
+                              for r in rule_set.get(kind, [])]  # fmt: skip
+        rule_set["pricing"] = [
+            r | {"when_text": view.describe_condition(r["when"], params) if r.get("when")
+                 else "anything else"} for r in rule_set.get("pricing", [])
+        ]  # fmt: skip
+        rule_set["scorecard"] = [
+            f | {"bins": [b | {"test": view.describe_bin(b)} for b in f.get("bins", [])]}
+            for f in rule_set.get("scorecard", [])
+        ]
+        ctx["rule_set"] = rule_set
+    if "servers" in ctx:
+        ctx["servers"] = {k: [jsonable_encoder(t) for t in v] for k, v in ctx["servers"].items()}
+    return jsonable_encoder(ctx, custom_encoder={Path: str})
 
 
 def memo_html(text: str) -> Markup:
@@ -145,6 +196,9 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         response = await call_next(request)
+        if wants_json(request) and response.status_code in (302, 303, 307):
+            # A redirect after an action: tell the front end where to go instead.
+            return JSONResponse({"redirect": response.headers.get("location", "/")})
         for name, value in SECURITY_HEADERS.items():
             response.headers.setdefault(name, value)
         if not request.url.path.startswith("/static/"):
@@ -201,6 +255,8 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             "settings": settings,
             "path": request.url.path,
         }
+        if wants_json(request):
+            return JSONResponse(api_payload(name, base | (context or {})), status_code=status)
         return templates.TemplateResponse(request, name, base | (context or {}), status_code=status)
 
     def case_id_or_404(case_id: str) -> str:
@@ -210,18 +266,25 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(auth.NotSignedIn)
     async def on_not_signed_in(request: Request, exc: auth.NotSignedIn):
+        if wants_json(request):
+            return JSONResponse({"error": "not_signed_in"}, status_code=401)
         return auth.login_redirect(request)
 
     @app.exception_handler(auth.WrongRole)
     async def on_wrong_role(request: Request, exc: auth.WrongRole):
         user = auth.current_user(request) or {}
         home = "/apply" if auth.role_of(user) == auth.APPLICANT else "/"
+        if wants_json(request):
+            return JSONResponse({"error": "wrong_role", "redirect": home}, status_code=403)
         if request.headers.get("HX-Request"):
             return Response(status_code=200, headers={"HX-Redirect": home})
         return RedirectResponse(home, status_code=303)
 
     @app.exception_handler(auth.BadRequestToken)
     async def on_bad_token(request: Request, exc: auth.BadRequestToken):
+        if wants_json(request):
+            return JSONResponse({"error": "stale", "message": "Your session changed. Reload "
+                                 "the page and try again."}, status_code=403)  # fmt: skip
         return templates.TemplateResponse(
             request,
             "message.html",
@@ -235,6 +298,8 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(NotFound)
     async def on_not_found(request: Request, exc: NotFound):
+        if wants_json(request):
+            return JSONResponse({"error": "not_found"}, status_code=404)
         return templates.TemplateResponse(
             request,
             "message.html",
@@ -248,6 +313,8 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         reference = uuid.uuid4().hex[:8].upper()
         log.error("unexpected error %s on %s %s", reference, request.method, request.url.path,
                   exc_info=exc)  # fmt: skip
+        if wants_json(request):
+            return JSONResponse({"error": "server", "reference": reference}, status_code=500)
         if request.headers.get("HX-Request"):
             # A fragment request: leave the page as it is. The page shows its own notice.
             return Response(f"Error {reference}", status_code=500, media_type="text/plain")
@@ -716,6 +783,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
                 (state.get("decision") or {}).get("features", {}).get("data_gaps")
             ),  # fmt: skip
             "offer": state.get("offer"),
+            "tailoring": state.get("tailoring"),
             "product_name": await product_name(platform, case.get("product") or PRODUCT),
             "kinds": KINDS,
         }
@@ -736,7 +804,14 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         for case in mine:
             if case.get("product") and case["product"] not in names:
                 names[case["product"]] = await product_name(platform_of(request), case["product"])
-        return await render(request, "apply.html", {"mine": mine, "names": names})
+        catalogue = [
+            {"product": rs["product"], **(rs.get("offering") or {})}
+            for rs in await platform_of(request).rules.products()
+            if rs.get("offering")
+        ]
+        return await render(
+            request, "apply.html", {"mine": mine, "names": names, "catalogue": catalogue}
+        )
 
     @app.post("/apply/new")
     async def apply_new(request: Request):
@@ -1151,6 +1226,42 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             problem = "The bus did not accept the change."
         context = await systems_context(request, problem=problem)
         return await render(request, "_faults.html", context)
+
+    # --- the JSON API for the Next.js front end ---------------------------------------
+
+    @app.get("/api/session")
+    async def api_session(request: Request):
+        user = auth.current_user(request)
+        return {
+            "user": user,
+            "role": auth.role_of(user) if user else None,
+            "csrf": auth.csrf_token(request),
+            "auth_mode": settings.auth_mode,
+            "google_ready": auth.google_ready(settings),
+            "domains": settings.allowed_domains,
+            "staff_listed": bool(settings.underwriters),
+            "is_underwriter": bool(user) and auth.can_review(settings, user),
+            "chat_model": request.app.state.intake_model is not None,
+        }
+
+    # The desk is "/" in the console; "/api/" would be redirected by the proxy, so it has a name.
+    app.add_api_route("/api/desk", desk, methods=["GET"])
+
+    # Every page and action is also served under /api, as JSON (see `render`).
+    for route in list(app.router.routes):
+        if isinstance(route, APIRoute) and not route.path.startswith(
+            (
+                "/api/",
+                "/static",
+                "/healthz",
+                "/partials",
+                "/auth/google",
+                "/auth/callback",
+                "/privacy",
+                "/login",
+            )
+        ):
+            app.add_api_route("/api" + route.path, route.endpoint, methods=list(route.methods))
 
     return app
 

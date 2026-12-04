@@ -26,7 +26,7 @@ from urllib.parse import quote
 
 from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import APIRouter, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from agrisim.config import Settings
@@ -121,6 +121,14 @@ def _sign_in(request: Request, user: dict[str, Any]) -> str:
     return target
 
 
+def google_ready(settings: Settings) -> bool:
+    return bool(
+        settings.auth_mode == "google"
+        and settings.google_client_id
+        and settings.google_client_secret
+    )
+
+
 def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
     router = APIRouter()
     mode = settings.auth_mode
@@ -136,6 +144,8 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
         )
 
     def login_page(request: Request, error: str | None = None, status: int = 200) -> Response:
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"error": error or "sign_in"}, status_code=status)
         wanted = request.session.get(SESSION_ROLE)
         return templates.TemplateResponse(
             request,
@@ -256,6 +266,9 @@ def build_router(settings: Settings, templates: Jinja2Templates) -> APIRouter:
         request.session.clear()
         return RedirectResponse("/login", status_code=303)
 
+    # The same two actions for the Next.js front end, which answers in JSON.
+    router.add_api_route("/api/auth/demo", auth_demo, methods=["POST"])
+    router.add_api_route("/api/logout", logout, methods=["POST"])
     return router
 
 

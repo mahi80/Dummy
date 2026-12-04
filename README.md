@@ -70,7 +70,8 @@ loan monitoring after disbursal.
 ```mermaid
 flowchart LR
     people(["Applicant and underwriter"])
-    console["Console: FastAPI, Jinja, HTMX"]
+    next["App: Next.js, Tailwind, shadcn/ui"]
+    console["Console and JSON API: FastAPI"]
     journey["Journey: LangGraph graph, rule engine, tool gateway"]
     mcp["Six MCP servers"]
     bus["Enterprise service bus"]
@@ -79,7 +80,7 @@ flowchart LR
     mongo[("MongoDB: rules")]
     files[("Files: PDFs")]
 
-    people --> console --> journey --> mcp --> bus --> sot
+    people --> next --> console --> journey --> mcp --> bus --> sot
     journey -.-> pg
     journey -.-> mongo
     journey -.-> files
@@ -110,13 +111,39 @@ the reasons behind the main design choices.
 | Console | Desk, underwriter queue, case page with CIBIL and document panels, products and rules, policy search, systems | FastAPI, Jinja, HTMX |
 | Sign-in | Two doors, applicant and underwriter; any Google account, or a demo sign-in when no Google client is set | OpenID Connect |
 
+## The app
+
+The main front end is a **Next.js** app (App Router, TypeScript, Tailwind CSS and
+shadcn/ui components) in [`web-next/`](web-next). It has the same two sides:
+
+- **Applicants**: a chat that suggests the loan, takes the documents (with dummy
+  copies), asks for consent and follows the journey to the offer. The offer shows a
+  *harvest calendar*: the account's money in, month by month, with the months the
+  loan asks for money marked on top.
+- **Underwriters**: a sidebar app with the desk board, the queue, and a case page
+  with tabs for the summary, the CIBIL-style report, GST and Udyam, documents, facts,
+  the credit memo and the audit trail, beside a decision panel to approve or reject.
+
+It holds no data of its own. Every page reads the FastAPI console's JSON API (the
+same pages and actions as the console, under `/api`), and Next.js passes `/api`,
+`/auth` and `/documents` through to it, so the sign-in cookie stays on one origin.
+The original HTMX console still runs at <http://localhost:8000>.
+
+| Sign in | Applicant's offer |
+|---|---|
+| ![Sign in](docs/next-login.jpg) | ![The offer with its harvest calendar](docs/next-offer.jpg) |
+| **Underwriter's desk** | **A case** |
+| ![The desk](docs/next-desk.jpg) | ![A case](docs/next-case.jpg) |
+
 ## Run it
 
-Three ways to run it. Each ends at <http://localhost:8000>.
+Three ways to run it. In Docker, open the app at <http://localhost:3000> (the
+console is at <http://localhost:8000>); the other two ways start the console at
+<http://localhost:8000>, and the app with `npm run dev` as below.
 
 | Way | Databases | Everything else | Start it with |
 |---|---|---|---|
-| Everything in Docker | PostgreSQL 17 with pgvector and MongoDB Community 8.0, in containers | Seven more containers | `docker compose up --build` |
+| Everything in Docker | PostgreSQL 17 with pgvector and MongoDB Community 8.0, in containers | Nine more containers | `docker compose up --build` |
 | Databases in Docker | The same two containers | Python processes on your machine | `make local` |
 | No Docker | In memory, gone when it stops | Python processes on your machine | `agrisim stack` |
 
@@ -128,14 +155,15 @@ cd agriSimulation
 docker compose up --build
 ```
 
-Open <http://localhost:8000>. That starts ten containers: PostgreSQL with
-pgvector, MongoDB Community Server, the service bus, six MCP servers and the
-console. The first start downloads the two database images and builds the
+Open <http://localhost:3000>. That starts eleven containers: PostgreSQL with
+pgvector, MongoDB Community Server, the service bus, six MCP servers, the
+console and the Next.js app. The first start downloads the two database images and builds the
 application image, so allow it a few minutes.
 
 | Address | What |
 |---|---|
-| <http://localhost:8000> | Console |
+| <http://localhost:3000> | The app (Next.js) |
+| <http://localhost:8000> | Console and its JSON API |
 | <http://localhost:8080/catalogue> | Service bus catalogue |
 | `localhost:54320` | PostgreSQL (user, password and database: `agrisim`) |
 | `localhost:27020` | MongoDB (database `agrisim`, no password) |
@@ -232,9 +260,25 @@ stops all of it. `agrisim web` is the same console with everything in one proces
 Without `--docker-db` or the two addresses above, both keep everything in memory
 and read the rules from the files shipped with the code.
 
+### The Next.js app on your machine
+
+Needs Node.js 20.9 or newer. With the console running on port 8000 (any of the
+ways above):
+
+```bash
+cd web-next
+npm install          # once
+npm run dev          # http://localhost:3000
+```
+
+`AGRISIM_API_URL` points it at another console (default `http://127.0.0.1:8000`).
+For Google sign-in through the app, set `AGRISIM_PUBLIC_URL=http://localhost:3000`
+on the console and add `http://localhost:3000/auth/callback` to the Google client,
+so Google returns people to the app.
+
 ## A five-minute tour
 
-**As an applicant.** On the sign-in page, use the blue door. Start a new
+**As an applicant.** Open the app on <http://localhost:3000> and choose *I want a loan*. Start a new
 application and answer the assistant: crop farming, "I want to buy a tractor",
 "6 lakh". It suggests the tractor loan and says why. Give your name, a mobile, PAN
 `BBBPB2222B` (a demo PAN with a clean CIBIL record), Sehore, any tractor model, a
@@ -251,7 +295,7 @@ underwriter sees the GST and Udyam panel. *Dairy or poultry* with "feed for my
 cows" asks for the herd and a milk society passbook. *A small shop* with "restock
 for Diwali" and `JJJPJ9999J` gets a cash credit limit, because its sales are steady.
 
-**As an underwriter.** Sign out and use the yellow door.
+**As an underwriter.** Sign out and choose *I work at the bank*.
 
 1. **Desk.** Press *Send all nine*. Nine scripted applicants set off and the board
    sorts them: two go straight through, five need an underwriter, two are declined.
@@ -468,7 +512,8 @@ src/agrisim/
   stores/        PostgreSQL, MongoDB, files, in-memory stand-ins
   documents/     PDFs, policy texts, chunking, embeddings
   web/           console: routes, sign-in, templates, styles
-tests/           218 tests
+tests/           221 tests
+web-next/        the Next.js app: app/ pages, components/, lib/api.ts
 ```
 
 ## Tests

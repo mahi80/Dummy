@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+/*
+  Field palette. Leaf green carries action and brand; mustard marks what needs a
+  person (and the instalments in the harvest calendar); soil is the agricultural
+  accent; sky tints the applicant's side. Red is kept for declines only.
+*/
+@theme {
+  --color-paper: #ffffff;
+  --color-surface: #f3f5ef;
+  --color-line: #d8ddd2;
+  --color-ink: #10261a;
+  --color-muted: #55645a;
+  --color-leaf: #1e6b3c;
+  --color-leaf-dark: #14522c;
+  --color-leaf-soft: #e3f0e4;
+  --color-mustard: #e9b308;
+  --color-mustard-soft: #fbf0c9;
+  --color-soil: #7c4a2a;
+  --color-soil-soft: #f3e7dd;
+  --color-sky: #e3f1f8;
+  --color-sky-dark: #2a6d8f;
+  --color-red: #b42318;
+  --color-red-soft: #fbe4e1;
+
+  --font-display: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Figtree Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --radius-card: 14px;
+}
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    background: var(--color-surface);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: "tnum" 0;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.01em; text-wrap: balance; }
+  :focus-visible { outline: 3px solid var(--color-mustard); outline-offset: 2px; border-radius: 6px; }
+  ::selection { background: var(--color-mustard-soft); }
+}
+
+@utility num { font-variant-numeric: tabular-nums lining-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* The three dots while the journey works. */
+@keyframes pulse-dot { 0%, 80%, 100% { opacity: .25 } 40% { opacity: 1 } }
+.working-dot { animation: pulse-dot 1.2s infinite; }
+.working-dot:nth-child(2) { animation-delay: .15s; }
+.working-dot:nth-child(3) { animation-delay: .3s; }

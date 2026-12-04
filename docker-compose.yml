@@ -216,6 +216,20 @@ services:
       <<: *probe
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
 
+  # The Next.js front end on http://localhost:3000. It talks to the console above.
+  app:
+    build:
+      context: ./web-next
+      args:
+        AGRISIM_API_URL: http://web:8000
+    image: agrisim-web:local
+    restart: unless-stopped
+    ports:
+      - "${AGRISIM_BIND:-127.0.0.1}:3000:3000"
+    depends_on:
+      web:
+        condition: service_healthy
+
 volumes:
   pgdata:
   mongodata:
