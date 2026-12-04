@@ -31,6 +31,7 @@ from agrisim import demo_kit
 from agrisim.config import Settings
 from agrisim.documents import dummy, ensure_policy_library, search_policy
 from agrisim.documents.kinds import KINDS
+from agrisim.documents.reading import differences, read_upload
 from agrisim.guard import Guard
 from agrisim.guard.pii import summary as pii_summary
 from agrisim.guard.pii import vault_for
@@ -799,6 +800,8 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             context["question"] = intake.question(draft)
             context["summary"] = intake.summary(draft)
             context["editable"] = intake.editable(draft)
+            context["differences"] = [d for found in (draft.get("differences") or {}).values()
+                                      for d in found]  # fmt: skip
         return context | extra
 
     @app.get("/apply")
@@ -1011,6 +1014,9 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
                 old = draft["answers"].get(key)
                 said, problem = intake.edit(draft, key, text)
                 if problem is None:
+                    # A corrected answer settles any difference a document showed for it.
+                    for kind_, found in (draft.get("differences") or {}).items():
+                        draft["differences"][kind_] = [d for d in found if d["answer"] != key]
                     await save_draft(request, case_id, draft)
                     new = draft["answers"].get(key)
                     await platform_of(request).store.audit(
@@ -1028,6 +1034,56 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
                         await bot_says(request, case_id, intake.question_text(draft))
         context = await chat_context(request, case_id, problem=problem)
         return await render(request, "_chat_live.html", context)
+
+    def answers_application(intake: Intake, draft: dict) -> dict:
+        """The application so far, from the chat's answers, to check documents against."""
+        a = draft["answers"]
+        extra = {k: a.get(k) for k in ("acres", "asset_price", "asset_model", "crop",
+                                       "business_name", "annual_turnover", "units", "unit_kind",
+                                       "monthly_sales", "monthly_income")}  # fmt: skip
+        return {
+            "product": a.get("product"),
+            "applicant": {k: a.get(k) for k in ("name", "pan", "district", "dob", "gender")},
+            **{k: v for k, v in extra.items() if v is not None},
+        }
+
+    async def read_on_upload(request: Request, case_id: str, kind: str, data: bytes,
+                             draft: dict) -> list[str]:  # fmt: skip
+        """Read an uploaded document and say what does not match the answers given."""
+        platform = platform_of(request)
+        intake = await intake_for(request)
+        application = answers_application(intake, draft)
+        platform.drafter.last_masked = None
+        reading = await read_upload(platform.drafter, kind, data, application,
+                                    vision=settings.vision)  # fmt: skip
+        if reading.image_sent:
+            await platform.store.audit(
+                case_id, "llm.image_sent", f"{KINDS[kind].label}: the picture was read by the "
+                "language model (a picture cannot be masked)", actor="assistant",
+                detail={"purpose": "read_upload", "media_type": reading.media_type},
+            )  # fmt: skip
+        elif platform.drafter.last_masked is not None:
+            await platform.store.audit(
+                case_id, "llm.masked", f"{KINDS[kind].label} sent to the language model with "
+                "personal data masked", actor="guardrails",
+                detail={"purpose": "read_upload",
+                        "masked": pii_summary(platform.drafter.last_masked)},
+            )  # fmt: skip
+        found = differences(reading.result)
+        notes = draft.setdefault("differences", {})
+        notes[kind] = found
+        if reading.result["result"] == "unreadable":
+            return [f"I could not read your {KINDS[kind].label.lower()}; a loan officer will "
+                    "check it by eye."]  # fmt: skip
+        if not found:
+            return [f"Your {KINDS[kind].label.lower()} matches what you told me."]
+        lines = [f"{d['label'].split(' matches')[0].split(' within')[0]}: you typed "
+                 f"{d['typed']}, the document shows {d['document']}" for d in found]  # fmt: skip
+        return [
+            f"Your {KINDS[kind].label.lower()} does not match: " + "; ".join(lines) + ". "
+            'If the document is right, use "Use the document\'s value" under Your answers; '
+            "if your answer is right, upload the correct document."
+        ]
 
     @app.post("/apply/{case_id}/upload/{kind}")
     async def apply_upload(request: Request, case_id: str, kind: str):
@@ -1053,7 +1109,11 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
                                                data, actor=f"applicant:{user['id']}")  # fmt: skip
             draft = draft_of(case)
             draft["uploads"][kind] = doc["doc_id"]
+            # Read it now, so a difference from what was typed can be fixed before sending.
+            said = await read_on_upload(request, case_id, kind, data, draft)
             await save_draft(request, case_id, draft)
+            for line in said:
+                await bot_says(request, case_id, line, phrase=False)
         except ValueError as exc:
             problem = str(exc)
         except OSError as exc:

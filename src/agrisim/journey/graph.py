@@ -35,7 +35,8 @@ from langgraph.types import RetryPolicy, interrupt
 from agrisim.config import Settings
 from agrisim.documents import kinds
 from agrisim.documents.embeddings import Embedder
-from agrisim.documents.ingest import pdf_pages, search_policy
+from agrisim.documents.ingest import search_policy
+from agrisim.documents.reading import read_upload
 from agrisim.errors import is_outage
 from agrisim.guard.pii import summary as pii_summary
 from agrisim.journey import paperwork
@@ -407,22 +408,23 @@ def build_graph(deps: Deps, checkpointer: Any):
             if kind not in kinds.KINDS:
                 continue
             doc = await store.get_document(doc_id)
-            text = None
-            if doc and doc["path"].endswith(".pdf"):
-                try:
-                    text = "\n".join(pdf_pages(deps.files.read(doc["path"])))
-                except Exception:
-                    text = None
-            extracted = None
-            if text and deps.memo.has_model:
-                spec = kinds.KINDS[kind]
-                extracted = await deps.memo.read_document(spec.label, spec.fields, text,
-                                                          known=app)  # fmt: skip
-                if deps.memo.last_masked is not None:
-                    await note(case_id, f"{spec.label} sent to the language model with personal "
-                               "data masked", "llm.masked", purpose="read_document",
-                               masked=pii_summary(deps.memo.last_masked))  # fmt: skip
-            result = kinds.check(kind, text, app, tolerance, extracted) | {"doc_id": doc_id}
+            try:
+                data = deps.files.read(doc["path"]) if doc else b""
+            except OSError:
+                data = b""
+            spec = kinds.KINDS[kind]
+            deps.memo.last_masked = None
+            reading = await read_upload(deps.memo, kind, data, app, tolerance=tolerance,
+                                        vision=deps.settings.vision)  # fmt: skip
+            if deps.memo.last_masked is not None:
+                await note(case_id, f"{spec.label} sent to the language model with personal "
+                           "data masked", "llm.masked", purpose="read_document",
+                           masked=pii_summary(deps.memo.last_masked))  # fmt: skip
+            if reading.image_sent:
+                await note(case_id, f"{spec.label}: the picture was read by the language model "
+                           "(a picture cannot be masked)", "llm.image_sent",
+                           purpose="read_document", media_type=reading.media_type)  # fmt: skip
+            result = reading.result | {"doc_id": doc_id}
             checks.append(result)
             by_kind[kind] = result
         failed = [c["label"] for c in checks if c["result"] == "failed"]

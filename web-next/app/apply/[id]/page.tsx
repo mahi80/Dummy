@@ -142,6 +142,7 @@ export default function ChatPage({ params }: { params: Promise<{ id: string }> }
           {data.summary?.length > 0 && (
             <AnswersPanel
               rows={data.editable}
+              differences={data.differences}
               summary={data.summary}
               busy={busy}
               onEdit={step === "intake" && !data.read_only ? edit : undefined}

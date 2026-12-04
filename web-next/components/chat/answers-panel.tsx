@@ -14,13 +14,24 @@ export type Editable = {
   placeholder: string;
 };
 
+export type Difference = {
+  answer: string;
+  label: string;
+  typed: string;
+  document: string;
+  as_read: string | null;
+  document_label: string;
+};
+
 /** What the applicant has told us, each answer correctable in place. */
 export function AnswersPanel({
   rows,
   summary,
   busy,
   onEdit,
+  differences = [],
 }: {
+  differences?: Difference[];
   rows?: Editable[];
   summary: [string, string][];
   busy: boolean;
@@ -49,6 +60,7 @@ export function AnswersPanel({
         {summary.map(([k, v]) => {
           const row = byLabel.get(k) ?? (rows ?? []).find((r) => r.shown === v);
           const editing = row && open === row.key;
+          const differs = row ? differences.filter((d) => d.answer === row.key) : [];
           return (
             <div key={k} className="group">
               <dt className="text-xs text-muted">{k}</dt>
@@ -66,7 +78,23 @@ export function AnswersPanel({
                     </button>
                   )}
                 </dd>
-              ) : (
+              ) : null}
+              {!editing && differs.map((d) => (
+                <div key={d.document_label + d.label} className="mt-1.5 rounded-lg bg-mustard-soft px-2.5 py-2 text-xs text-soil" role="status">
+                  Your {d.document_label.toLowerCase()} shows <strong className="text-ink">{d.document}</strong>.
+                  {onEdit && d.as_read && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onEdit(d.answer, d.as_read!)}
+                      className="ml-1 font-semibold text-leaf underline underline-offset-2 hover:text-leaf-dark"
+                    >
+                      Use the document&rsquo;s value
+                    </button>
+                  )}
+                </div>
+              ))}
+              {!editing ? null : (
                 <dd className="mt-1">
                   <form onSubmit={(e) => { e.preventDefault(); save(row); }} className="flex gap-1.5">
                     {row.kind === "choice" && row.options.length > 0 ? (

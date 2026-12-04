@@ -162,12 +162,51 @@ def grounded(extracted: dict[str, Any] | None, kind: Kind, text: str) -> dict[st
     return kept
 
 
+# A value read from a picture cannot be found in any text, so it must at least look
+# like what it claims to be.
+_SHAPE = {
+    "pan": re.compile(r"[A-Z]{5}\d{4}[A-Z]"),
+    "gstin": re.compile(r"\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]"),
+    "aadhaar": re.compile(r"[X\dx*]{4}\s?[X\dx*]{4}\s?\d{4}"),
+}
+_NUMERIC = {"turnover", "animals", "area", "price"}
+_NAMES = {"name", "owner", "buyer", "member", "legal_name", "enterprise", "model"}
+
+# Which of the applicant's answers each comparison is about, so a difference can be
+# shown beside that answer and corrected.
+ANSWER_OF = {"name": "name", "owner": "name", "buyer": "name", "member": "name",
+             "pan": "pan", "legal_name": "business_name", "enterprise": "business_name",
+             "turnover": "annual_turnover", "animals": "units", "area": "acres",
+             "price": "asset_price", "model": "asset_model"}  # fmt: skip
+
+
+def plausible(extracted: dict[str, Any] | None, kind: Kind) -> dict[str, str]:
+    """The values a model read from an image that have the shape their field needs."""
+    kept: dict[str, str] = {}
+    for key, value in (extracted or {}).items():
+        if key not in kind.fields or not isinstance(value, (str, int, float)):
+            continue
+        value = re.sub(r"\s+", " ", str(value)).strip()[:120]
+        if not value:
+            continue
+        if key in _SHAPE and not _SHAPE[key].fullmatch(value.replace(" ", "").upper()
+                                                     if key != "aadhaar" else value):  # fmt: skip
+            continue
+        if key in _NUMERIC and parse_amount(value) is None:
+            continue
+        if key in _NAMES and not re.search(r"[A-Za-z]{2}", value):
+            continue
+        kept[key] = value
+    return kept
+
+
 def check(
     kind_key: str,
     text: str | None,
     application: dict[str, Any],
     tolerance_pct: float = 5,
     extracted: dict[str, Any] | None = None,
+    from_image: dict[str, Any] | None = None,
 ) -> dict:
     """Compare one uploaded document with the application.
 
@@ -177,13 +216,26 @@ def check(
     kind = KINDS[kind_key]
     applicant = application.get("applicant") or {}
     result: dict[str, Any] = {"kind": kind_key, "label": kind.label, "checks": [], "fields": {}}
-    if not text or not text.strip():
+    if (not text or not text.strip()) and from_image is not None:
+        # A photo or scan: only the model's reading, each value shaped like its field.
+        fields = plausible(from_image, kind)
+        result["read_by"] = "language model, from the image"
+        result["model_fields"] = sorted(fields)
+        dropped = sorted(set(from_image) - set(fields))
+        if dropped:
+            result["model_dropped"] = dropped
+        result["note"] = ("Read from a picture by the language model, so a person should "
+                          "glance at the document too.")  # fmt: skip
+        text = ""
+    elif not text or not text.strip():
         result["result"] = "unreadable"
         result["note"] = "No text could be read from the file. A person needs to check it by eye."
         return result
-    fields = read_fields(kind, text)
+    else:
+        fields = {}
+    fields = fields or read_fields(kind, text)
     by_model = {k: v for k, v in grounded(extracted, kind, text).items() if k not in fields}
-    if extracted is not None:
+    if extracted is not None and from_image is None:
         result["read_by"] = "language model and labels" if by_model else "labels"
         result["model_fields"] = sorted(by_model)
         dropped = sorted(set(extracted or {}) - set(grounded(extracted, kind, text)))
@@ -193,17 +245,26 @@ def check(
     result["fields"] = fields
     if not fields:
         result["result"] = "unreadable"
-        result["note"] = "The file has text, but none of the fields this document should show."
+        result["note"] = (
+            "The language model could not read this document's fields from the picture."
+            if from_image is not None and not text
+            else "The file has text, but none of the fields this document should show."
+        )
         return result
 
+    current = {"key": ""}
+
     def add(label: str, expected: Any, found: Any, ok: bool | None) -> None:
+        key = current["key"]
         result["checks"].append(
             {"label": label, "expected": expected, "found": found,
-             "result": "missing" if ok is None else "passed" if ok else "failed"}
+             "result": "missing" if ok is None else "passed" if ok else "failed",
+             "answer": ANSWER_OF.get(key), "as_read": fields.get(key)}
         )  # fmt: skip
 
     name = applicant.get("name") or ""
     for check_key in kind.checks:
+        current["key"] = check_key
         if check_key in ("name", "owner", "buyer", "member"):
             seen = fields.get(check_key)
             score = name_similarity(name, seen) if seen and name else None

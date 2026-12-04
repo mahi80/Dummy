@@ -128,6 +128,7 @@ letters only, so the number checks in section 3 still work on masked text.
 | Reading an uploaded document | The document's text | `llm.masked`, purpose `read_document` |
 | Credit memo narrative | The fact sheet | `llm.masked`, purpose `credit_memo` |
 | Policy answers | The question | |
+| Reading a photo or scan of a document (with `AGRISIM_VISION` on, the default) | Cannot be masked: the picture is sent as it is | `llm.image_sent`, each time; only values shaped like their field are kept and all are compared with the applicant's answers |
 
 The audit records which kinds of value were masked and how many (`{"NAME": 1, "PAN": 1}`),
 never the values.

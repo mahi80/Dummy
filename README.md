@@ -442,6 +442,23 @@ application is sent. The new value passes the same checks and the guardrails, a
 change to the line of work, purpose or amount re-opens the choice of loan, and
 each correction is on the audit trail (`chat.edit`, old and new value).
 
+### Reading real documents, including photos
+
+Each document is read as soon as it is uploaded, the same way as when the case is
+checked. A PDF with text is read from its labels, and the language model fills
+only what they missed, from masked text, keeping only values found in that text.
+A **photo, scan or image-only PDF** (PNG, JPEG, WebP or PDF) is read by Claude when
+`AGRISIM_LLM` is set; `AGRISIM_VISION=off` turns that off. A picture cannot be
+masked, so each one sent is recorded on the case (`llm.image_sent`). Only values
+shaped like their field are kept (a PAN must look like a PAN), text in the picture
+is never taken as an instruction, and every value is compared with what the
+applicant typed.
+
+If the document and an answer differ, the chat says so ("you typed BBBPB2222B,
+the document shows ZZZPZ0000Z") and *Your answers* offers **Use the document's
+value**; otherwise the applicant uploads the right document. The loan officer
+still sees the document and its checks.
+
 ### Demo kit
 
 [`/demo`](https://agrisim-6wwb.onrender.com/demo), linked from the sign-in page and

@@ -76,6 +76,7 @@ class Settings:
 
     # Optional models. Unset means the template memo and the hashing embedder.
     llm: str | None = None  # e.g. "anthropic:<model>", for the credit-memo narrative
+    vision: bool = True  # with a model: read photos and scans of documents
     # Emailing loan documents to the applicant (SMTP, e.g. Gmail with an app password).
     smtp_host: str | None = None
     smtp_port: int | None = None
@@ -132,6 +133,7 @@ class Settings:
             mongo_url=_env("AGRISIM_MONGO_URL", "MONGO_URL"),
             mongo_db=env.get("AGRISIM_MONGO_DB", cls.mongo_db),
             llm=_env("AGRISIM_LLM"),
+            vision=(_env("AGRISIM_VISION") or "on").lower() not in ("0", "off", "false", "no"),
             smtp_host=_env("AGRISIM_SMTP_HOST"),
             smtp_port=int(env["AGRISIM_SMTP_PORT"]) if env.get("AGRISIM_SMTP_PORT") else None,
             smtp_user=_env("AGRISIM_SMTP_USER"),
