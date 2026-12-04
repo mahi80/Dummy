@@ -118,6 +118,8 @@ the reasons behind the main design choices.
 | Tailoring | Times repayments to the account's monthly inflows; lists other products that fit | Rules as data |
 | Classic console | The same screens server-rendered, kept as a fallback on port 8000 | FastAPI, Jinja, HTMX |
 | Sign-in | Two doors, applicant and underwriter; any Google account, underwriters from a named list, or a demo sign-in when no Google client is set | OpenID Connect |
+| Saathi | A talking assistant in Hindi on both sides: an animated face that blinks, looks, nods, waves and moves its lips as it speaks; it listens and speaks through the browser, fills in the application for the applicant and works the queue for the underwriter, and asks before any money decision | Browser speech (hi-IN), the same JSON API |
+| Email | The Key Fact Statement at the offer and the sanction letter at payout, as PDF attachments, to the email the applicant gave (or their Google address) | SMTP, for example Gmail with an app password |
 | Agent controls | Read-only tools for agents, consent per data type, checked model output, hash-chained audit: the *Agent controls* page in the app and [docs/AGENT_CONTROLS.md](docs/AGENT_CONTROLS.md) | Gateway, bus access list, PostgreSQL triggers |
 
 ## The app
@@ -382,6 +384,35 @@ the applicant saw is what the record says happened.
 
 ![Applying by chat](docs/chat.png)
 
+### Saathi, the Hindi assistant
+
+The round button at the bottom right opens **Saathi**. It greets the user with
+*"नमस्ते! मैं साथी हूँ। आपको क्या चाहिए?"* and works by voice (Chrome or Edge;
+tap the microphone once, then it listens after each reply) or by typing.
+
+- **Applicant**: "मुझे किराना दुकान के लिए तीन लाख चाहिए" starts an application
+  with the sector, purpose and amount filled in, then Saathi asks each question
+  in Hindi (name, mobile, email, PAN, district, ...), attaches dummy documents on
+  "डमी", gives consent on "हाँ", reads out the offer and accepts it after a second
+  "हाँ".
+- **Underwriter**: "सभी नौ भेजो" sends the scripted batch, "अगला केस" opens the
+  oldest waiting case and reads out why it was not decided automatically,
+  "मंज़ूर" or "अस्वीकार" decides it after a confirmation, and a reject asks for a
+  note first.
+
+Saathi only calls the same actions as the buttons, so every rule and check still
+applies. Every line it hears and says goes into the `assistant_log` table with the
+user, page, intent, action and case.
+
+### The mobile number and email
+
+The chat asks for a mobile number (any 10 digits work in this demo; nothing is
+sent to it) and an email address. A user signed in with Google is not asked: their
+Google address is used. At the offer the Key Fact Statement, and at payout the
+sanction letter, are emailed as PDFs. Whether the email went, or why not, is on the
+case's audit trail (`email.sent` or `email.not_sent`); a failed email never stops a
+case, and the documents are always in the app too.
+
 ## When things break
 
 | What fails | What happens |
@@ -426,6 +457,14 @@ Each record carries a hash of the record before it, and the table refuses
 the chain, and the case page shows where. *Download as JSON* on a case page gives
 the full trail with the verification result. The bus keeps its own separate log
 of every call, shown at the bottom of the case page.
+
+### What is stored
+
+| Table | What |
+|---|---|
+| `audit_log` | Every chat line, journey step, tool call, email and decision, hash-chained |
+| `assistant_log` | Every line Saathi heard and said, with the intent and action |
+| `cases`, `documents`, `consents` | The case state, uploaded and generated PDFs, consent per data type |
 
 ## Rules in MongoDB
 
@@ -490,6 +529,7 @@ Nothing here needs a language model or an API key. Two settings add one:
 | Setting | Effect | Needs |
 |---|---|---|
 | `AGRISIM_LLM` | The applicant chat understands free text ("I'm Ramesh from Sehore, need a lakh for wheat") and words its questions warmly. Every value it picks out still passes the same validation, it never chooses the product or the consent, and a reworded message is dropped if it adds a number. It also writes a short assessment under the credit memo and words policy answers. | A key, for example `AGRISIM_LLM=anthropic:<model>` with `ANTHROPIC_API_KEY`, or `openai:<model>` with `OPENAI_API_KEY`, in `.env`. Both provider packages are in the Docker image; outside it, `pip install -e ".[llm]"`. |
+| `AGRISIM_SMTP_USER`, `AGRISIM_SMTP_PASSWORD` | Emails the applicant their Key Fact Statement and sanction letter. Without them nothing is sent and the case says so. | A Gmail address and a [Google app password](https://myaccount.google.com/apppasswords) (needs 2-step verification). `AGRISIM_SMTP_HOST`, `AGRISIM_SMTP_PORT` (587) and `AGRISIM_MAIL_FROM` are optional. Render's free plan may block outgoing SMTP. |
 | `AGRISIM_EMBEDDINGS` | A real embedding model for policy search instead of the hashing embedder. | The same, for example `openai:text-embedding-3-small`. |
 
 ## Deploy on Render

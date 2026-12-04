@@ -8,6 +8,7 @@ import { Brand, SimulationNote } from "./brand";
 import { signOut, useSession } from "./use-session";
 import { fetcher } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { Saathi } from "@/components/assistant/saathi";
 
 const NAV = [
   { href: "/", label: "Desk", icon: LayoutDashboard },
@@ -82,6 +83,7 @@ export function StaffShell({ children }: { children: React.ReactNode }) {
         </header>
         <main className="flex-1 px-4 py-6 sm:px-8 sm:py-8">{children}</main>
         <footer className="border-t border-line px-4 py-4 sm:px-8"><SimulationNote /></footer>
+        <Saathi side="underwriter" />
       </div>
     </div>
   );

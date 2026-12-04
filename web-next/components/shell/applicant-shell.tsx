@@ -3,6 +3,7 @@ import { LogOut } from "lucide-react";
 import { Brand, SimulationNote } from "./brand";
 import { signOut, useSession } from "./use-session";
 import { Button } from "@/components/ui/button";
+import { Saathi } from "@/components/assistant/saathi";
 
 export function ApplicantShell({ children }: { children: React.ReactNode }) {
   const { session } = useSession();
@@ -20,6 +21,7 @@ export function ApplicantShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
       <main className="flex-1">{children}</main>
+      <Saathi side="applicant" />
       <footer className="border-t border-line bg-paper">
         <SimulationNote className="mx-auto max-w-5xl px-4 py-5 sm:px-6" />
       </footer>

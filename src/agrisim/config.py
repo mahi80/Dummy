@@ -76,6 +76,12 @@ class Settings:
 
     # Optional models. Unset means the template memo and the hashing embedder.
     llm: str | None = None  # e.g. "anthropic:<model>", for the credit-memo narrative
+    # Emailing loan documents to the applicant (SMTP, e.g. Gmail with an app password).
+    smtp_host: str | None = None
+    smtp_port: int | None = None
+    smtp_user: str | None = None
+    smtp_password: str | None = field(default=None, repr=False)
+    mail_from: str | None = None
     embeddings: str | None = None  # e.g. "openai:text-embedding-3-small"
 
     # Web console sign-in. "auto" uses Google when a client ID is set, else demo sign-in.
@@ -126,6 +132,11 @@ class Settings:
             mongo_url=_env("AGRISIM_MONGO_URL", "MONGO_URL"),
             mongo_db=env.get("AGRISIM_MONGO_DB", cls.mongo_db),
             llm=_env("AGRISIM_LLM"),
+            smtp_host=_env("AGRISIM_SMTP_HOST"),
+            smtp_port=int(env["AGRISIM_SMTP_PORT"]) if env.get("AGRISIM_SMTP_PORT") else None,
+            smtp_user=_env("AGRISIM_SMTP_USER"),
+            smtp_password=_env("AGRISIM_SMTP_PASSWORD"),
+            mail_from=_env("AGRISIM_MAIL_FROM"),
             embeddings=_env("AGRISIM_EMBEDDINGS"),
             auth=env.get("AGRISIM_AUTH", cls.auth),
             google_client_id=_env("GOOGLE_CLIENT_ID"),

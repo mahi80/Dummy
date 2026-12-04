@@ -821,8 +821,17 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             created_by=user["id"], customer_name=user["name"]
         )
         intake = await intake_for(request)
+        if user.get("email"):
+            # Signed in with Google: the documents go to that address, so it is not asked.
+            await save_draft(request, case_id, {"answers": {"email": user["email"]}, "uploads": {}})
         await bot_says(request, case_id, GREETING, phrase=False)
-        await bot_says(request, case_id, intake.question_text(draft_of({"application": {}})))
+        await bot_says(
+            request,
+            case_id,
+            intake.question_text(
+                draft_of(await platform_of(request).store.get_case(case_id) or {"application": {}})
+            ),
+        )
         return RedirectResponse(f"/apply/{case_id}", status_code=303)
 
     @app.get("/apply/{case_id}")
@@ -905,7 +914,8 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
                 await bot_says(request, case_id, problem, phrase=False)
             elif intake.next_field(draft) is not None:
                 await bot_says(request, case_id, intake.question_text(draft))
-        return await render(request, "_chat_live.html", await chat_context(request, case_id))
+        context = await chat_context(request, case_id, problem=problem)
+        return await render(request, "_chat_live.html", context)
 
     @app.post("/apply/{case_id}/upload/{kind}")
     async def apply_upload(request: Request, case_id: str, kind: str):
@@ -1243,6 +1253,38 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             "is_underwriter": bool(user) and auth.can_review(settings, user),
             "chat_model": request.app.state.intake_model is not None,
         }
+
+    # --- the on-screen assistant's conversation log ------------------------------------
+
+    @app.post("/api/assistant/log")
+    async def assistant_log_write(request: Request):
+        """Keep one line of the assistant conversation: who said what, and what it did."""
+        user = auth.require_user(request)
+        await auth.check_csrf(request)
+        form = await request.form()
+        speaker = str(form.get("speaker") or "")
+        text = re.sub(r"\s+", " ", str(form.get("text") or "")).strip()[:1000]
+        if speaker not in ("user", "assistant") or not text:
+            return JSONResponse({"error": "speaker and text are needed"}, status_code=422)
+        case_id = str(form.get("case_id") or "")
+        row = await platform_of(request).store.log_assistant({
+            "user_id": user["id"], "role": auth.role_of(user), "speaker": speaker, "text": text,
+            "path": str(form.get("path") or "")[:200] or None,
+            "intent": str(form.get("intent") or "")[:60] or None,
+            "action": str(form.get("action") or "")[:200] or None,
+            "case_id": case_id if CASE_ID.fullmatch(case_id) else None,
+        })  # fmt: skip
+        return {"ok": True, "id": row.get("id")}
+
+    @app.get("/api/assistant/log")
+    async def assistant_log_read(request: Request, mine: int = 0):
+        """Underwriters read everyone's; anyone may read their own."""
+        user = auth.require_user(request)
+        everyone = auth.role_of(user) == auth.UNDERWRITER and not mine
+        rows = await platform_of(request).store.assistant_log(
+            limit=300, user_id=None if everyone else user["id"]
+        )
+        return jsonable_encoder({"rows": rows})
 
     # The desk is "/" in the console; "/api/" would be redirected by the proxy, so it has a name.
     app.add_api_route("/api/desk", desk, methods=["GET"])

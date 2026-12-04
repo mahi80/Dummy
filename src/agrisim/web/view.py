@@ -693,6 +693,10 @@ def chat_thread(case: dict, state: dict, trail: list[dict], documents: list[dict
                 say("bot", "Reading your records again now.", record)
             elif not any(detail["supplied"].values()):
                 say("you", "I do not have those documents.", record)
+        elif kind == "email.sent" and by_chat:
+            say("bot", f"I have emailed this to {detail.get('to')}.", record)
+        elif kind == "email.not_sent" and by_chat:
+            continue  # the underwriter sees why on the case's record; the app has the document
         elif kind == "review.requested":
             say(
                 "bot",

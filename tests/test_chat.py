@@ -82,7 +82,7 @@ def apply(
     name, pan, district = answer_for(app, client, customer_id)
     url = start_chat(client)
     for text in ("crop_farming", f"seeds and fertiliser for {crop}", amount, "crop-loan", name,
-                 "9876543210", pan, district, crop, acres, DONE):  # fmt: skip
+                 "9876543210", "farmer@example.com", pan, district, crop, acres, DONE):  # fmt: skip
         html = say(client, url, text)
         assert 'class="problem"' not in html, (text, html[-800:])
     sent = client.post(url + "/submit", data={"agree": "1"} if agree else {})

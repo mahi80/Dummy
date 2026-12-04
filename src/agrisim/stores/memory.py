@@ -24,6 +24,7 @@ class MemoryStore:
         self._audit: dict[str, list[dict]] = {}
         self._documents: dict[str, dict] = {}
         self._chunks: list[dict] = []
+        self._assistant: list[dict] = []
         self._audit_lock = asyncio.Lock()
 
     async def setup(self) -> None:
@@ -151,3 +152,12 @@ class MemoryStore:
 
     async def count_chunks(self) -> int:
         return len(self._chunks)
+
+    async def log_assistant(self, record: dict) -> dict:
+        row = {"id": len(self._assistant) + 1, "ts": now_iso(), **record}
+        self._assistant.append(row)
+        return row
+
+    async def assistant_log(self, limit: int = 200, user_id: str | None = None) -> list[dict]:
+        rows = [r for r in self._assistant if user_id is None or r.get("user_id") == user_id]
+        return list(reversed(rows))[:limit]

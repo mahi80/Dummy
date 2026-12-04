@@ -94,3 +94,18 @@ CREATE TABLE IF NOT EXISTS doc_chunks (
 
 CREATE INDEX IF NOT EXISTS doc_chunks_embedding_idx
     ON doc_chunks USING hnsw (embedding vector_cosine_ops);
+
+-- What people said to the on-screen assistant, and what it said and did.
+CREATE TABLE IF NOT EXISTS assistant_log (
+    id       bigserial PRIMARY KEY,
+    ts       timestamptz NOT NULL DEFAULT now(),
+    user_id  text NOT NULL,
+    role     text NOT NULL,
+    path     text,
+    speaker  text NOT NULL,
+    text     text NOT NULL,
+    intent   text,
+    action   text,
+    case_id  text
+);
+CREATE INDEX IF NOT EXISTS assistant_log_user ON assistant_log (user_id, ts DESC);

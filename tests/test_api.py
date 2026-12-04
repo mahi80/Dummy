@@ -39,7 +39,8 @@ def test_an_applicant_applies_through_the_api_and_gets_an_offer(client):
     assert client.get("/api/queue").json() == {"error": "wrong_role", "redirect": "/apply"}
     case_id = client.post("/api/apply/new", headers=headers).json()["redirect"].split("/")[-1]
     answers = ("kirana", "restock for diwali", "3 lakh", "kirana-working-capital", "Ravi Gupta",
-               "9876543210", "JJJPJ9999J", "Sehore", "Gupta General Store", "2.5 lakh")  # fmt: skip
+               "9876543210", "farmer@example.com", "JJJPJ9999J", "Sehore",
+               "Gupta General Store", "2.5 lakh")  # fmt: skip
     for text in answers:
         page = client.post(f"/api/apply/{case_id}/say", data={"text": text}, headers=headers).json()
         assert not page.get("problem"), text
@@ -81,3 +82,20 @@ def test_the_underwriter_pages_answer_in_json(client):
     assert rules["referrals"][0]["when_text"] and rules["scorecard"][0]["bins"][0]["test"]
     assert "business-data" in client.get("/api/systems").json()["servers"]
     assert client.get("/api/policy?q=security").json()["hits"]
+
+
+def test_the_offer_is_emailed_to_the_applicant_and_recorded(client, monkeypatch):
+    from agrisim.mail import Mailer, Sent
+
+    outbox: list[tuple[str, str, list]] = []
+
+    async def fake_send(self, to, subject, body, attachments=()):
+        outbox.append((to, subject, list(attachments)))
+        return Sent(True, "accepted")
+
+    monkeypatch.setattr(Mailer, "send", fake_send)
+    test_an_applicant_applies_through_the_api_and_gets_an_offer(client)
+    assert outbox, "the Key Fact Statement should have been emailed"
+    to, subject, files = outbox[0]
+    assert to == "farmer@example.com" and "Key Fact Statement" in subject
+    assert files[0][0].endswith(".pdf") and files[0][1].startswith(b"%PDF")

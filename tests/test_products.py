@@ -58,7 +58,7 @@ async def test_the_scripted_chat_asks_one_thing_at_a_time_and_checks_every_answe
     await intake.handle(draft, "tractor-loan")
     bad = await intake.handle(draft, "R")
     assert "full name" in bad["problem"]
-    for text in ("Ramesh Patel", "98765 43210"):
+    for text in ("Ramesh Patel", "98765 43210", "ramesh@example.com"):
         assert (await intake.handle(draft, text))["problem"] is None
     assert "five letters" in (await intake.handle(draft, "12345"))["problem"]
     for text in ("bbbpb2222b", "Sehore", "Mahindra 575 DI", "7,80,000", "6 acres"):
@@ -214,7 +214,8 @@ def web(settings):
 def _tractor_application(client, *, faulty_quote: bool) -> str:
     url = client.post("/apply/new").headers["location"]
     answers = ("crop_farming", "buy a tractor", "6 lakh", "tractor-loan", "Ramesh Patel",
-               "9876543210", "BBBPB2222B", "Sehore", "Mahindra 575 DI", "780000", "6")  # fmt: skip
+               "9876543210", "farmer@example.com", "BBBPB2222B", "Sehore",
+               "Mahindra 575 DI", "780000", "6")  # fmt: skip
     for text in answers:
         html = client.post(url + "/say", data={"text": text}).text
         assert 'class="problem"' not in html, text

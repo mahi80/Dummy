@@ -96,6 +96,8 @@ code, so the same facts always give the same result.
 | The rule set version that decided the case | The decision record (`crop-loan:2`, `sme-working-capital:1`, ...) | Rule sets are versioned documents; a new version never rewrites an old one |
 | The policy clause behind every reason | Each reason carries `policy_ref` | The underwriter can open the clause from the case page |
 | The underwriter's decision | `review.submitted`, with their email, the amount and the note | A rejection must carry a note |
+| Every line the Saathi assistant heard and said, with the intent it understood and the action it took | `assistant_log` table, with user, role, page and case | Saathi calls only the same API actions as the buttons; approve, reject, accept and decline need a spoken or typed "हाँ" first |
+| Emails of the Key Fact Statement and sanction letter | `email.sent` / `email.not_sent` on the case, with address and document | A failed email never changes the case |
 | Generated and uploaded PDFs | Flat files, with path and SHA-256 in PostgreSQL | Uploads are marked "not verified" until a person checks them |
 
 The whole trail of a case downloads as JSON from the case page (`/cases/{id}/audit.json`).

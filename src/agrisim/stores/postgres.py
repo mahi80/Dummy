@@ -287,3 +287,21 @@ class PgStore:
     async def count_chunks(self) -> int:
         row = await self._one("SELECT count(*) AS n FROM doc_chunks")
         return row["n"]
+
+    async def log_assistant(self, record: dict) -> dict:
+        row = await self._one(
+            "INSERT INTO assistant_log "
+            "(user_id, role, path, speaker, text, intent, action, case_id) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
+            record["user_id"], record["role"], record.get("path"), record["speaker"],
+            record["text"], record.get("intent"), record.get("action"), record.get("case_id"),
+        )  # fmt: skip
+        return row or {}
+
+    async def assistant_log(self, limit: int = 200, user_id: str | None = None) -> list[dict]:
+        if user_id:
+            return await self._all(
+                "SELECT * FROM assistant_log WHERE user_id = %s ORDER BY id DESC LIMIT %s",
+                user_id, limit,
+            )  # fmt: skip
+        return await self._all("SELECT * FROM assistant_log ORDER BY id DESC LIMIT %s", limit)

@@ -43,6 +43,7 @@ from agrisim.journey.memo import MemoDrafter
 from agrisim.journey.paperwork import STRAIGHT_THROUGH
 from agrisim.journey.state import CaseState
 from agrisim.journey.tailor import tailor as tailor_plan
+from agrisim.mail import Mailer
 from agrisim.money import inr
 from agrisim.rules import decide, derive_features
 from agrisim.rules.engine import make_offer
@@ -61,6 +62,10 @@ from agrisim.stores.rules import RuleStore
 log = logging.getLogger("agrisim.journey")
 
 DEFAULT_PRODUCT = "crop-loan"
+
+
+def app_of(state: dict) -> dict:
+    return state.get("application") or {}
 
 
 DEFAULT_CONSENTS = ("bank_data", "ckyc", "bureau", "land_records", "crop_registry")
@@ -144,6 +149,32 @@ def build_graph(deps: Deps, checkpointer: Any):
             # show it as missing and offer to create it again.
             await store.add_document(paperwork.expected_record(case_id, kind))
             return None
+
+    mailer = Mailer(deps.settings)
+
+    async def email_applicant(state: dict, doc: dict | None, subject: str, body: str) -> None:
+        """Send one of the case's PDFs to the applicant's email, if they gave one.
+
+        Whether it went, and why not if it did not, goes on the case's record. The
+        case carries on either way: the document is also in the app.
+        """
+        app = state.get("application") or {}
+        to = (app.get("applicant") or {}).get("email")
+        if not to or not doc:
+            return
+        case_id = state["case_id"]
+        try:
+            data = deps.files.read(doc["path"])
+        except OSError as exc:
+            await note(case_id, f"Email not sent: the file could not be read ({exc})",
+                       "email.not_sent", to=to, document=doc["doc_id"])  # fmt: skip
+            return
+        name = doc["path"].rsplit("/", 1)[-1]
+        sent = await mailer.send(to, subject, body, [(name, data)])
+        kind = "email.sent" if sent.ok else "email.not_sent"
+        summary = f"{doc['title']} emailed to {to}" if sent.ok else (
+            f"{doc['title']} not emailed: {sent.detail}")  # fmt: skip
+        await note(case_id, summary, kind, to=to, document=doc["doc_id"], detail=sent.detail)
 
     # --- steps ----------------------------------------------------------------
 
@@ -577,6 +608,14 @@ def build_graph(deps: Deps, checkpointer: Any):
                 actor="journey",
                 detail={"offer": offer, "kfs_sha256": doc["sha256"]},
             )
+            first = (app.get("applicant") or {}).get("name", "").split(" ")[0]
+            await email_applicant(
+                state, doc, f"Your loan offer {case_id}: Key Fact Statement",
+                f"Dear {first},\n\nYour loan offer of {inr(offer['amount'])} at "
+                f"{offer['annual_rate_pct']}% a year is ready. The Key Fact Statement is "
+                "attached. Please read it, then accept or decline the offer in the app.\n\n"
+                "This is a simulation: no real bank and no real money.\n",
+            )  # fmt: skip
             return {"offer": offer, "status": OFFER_MADE, "documents": [doc]}
         return {"offer": offer, "documents": [doc]}
 
@@ -640,6 +679,14 @@ def build_graph(deps: Deps, checkpointer: Any):
             actor="journey",
             detail={"loan": loan, "disbursal": disbursal, "approved_by": approver},
         )
+        if app_of(state).get("interactive"):
+            first = (app_of(state).get("applicant") or {}).get("name", "").split(" ")[0]
+            await email_applicant(
+                state, doc, f"Your loan {loan['loan_id']} is sanctioned and paid",
+                f"Dear {first},\n\n{inr(offer['amount'])} has been paid into your account "
+                f"{customer['account_no']}. Your sanction letter is attached.\n\n"
+                "This is a simulation: no real bank and no real money.\n",
+            )  # fmt: skip
         return {
             "loan": loan,
             "disbursal": disbursal,

@@ -33,7 +33,7 @@ QUESTION = re.compile(r"\?\s*$|^(what|why|how|when|which|can|could|is|are|do|doe
 class Field:
     key: str
     ask: str
-    kind: str  # choice | text | amount | number | name | mobile | pan | documents | consent
+    kind: str  # choice | text | amount | number | name | mobile | email | pan | documents | consent
     options: list[tuple[str, str]] = field(default_factory=list)
     min: float | None = None
     max: float | None = None
@@ -125,6 +125,11 @@ def validate(field_: Field, text: str) -> tuple[Any, str | None]:
         if not re.fullmatch(r"[6-9]\d{9}", digits):
             return None, "Please give a 10-digit Indian mobile number."
         return f"+91-{digits[:5]}-{digits[5:]}", None
+    if field_.kind == "email":
+        email = raw.replace(" ", "").lower()
+        if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", email):
+            return None, "Please give an email address, like name@gmail.com."
+        return email, None
     if field_.kind == "pan":
         pan = raw.replace(" ", "").upper()
         if not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]|SIMPAN[0-9]{4}", pan):
@@ -167,7 +172,10 @@ class Intake:
         out += [
             Field("name", "What is your full name, as on your PAN card?", "name",
                   placeholder="Ramesh Patel"),
-            Field("mobile", "Your mobile number?", "mobile", placeholder="98765 43210"),
+            Field("mobile", "Your mobile number?", "mobile", placeholder="98765 43210",
+                  hint="Any 10-digit mobile number works in this demo."),
+            Field("email", "Your email address? Your loan documents are sent there.", "email",
+                  placeholder="you@gmail.com"),
             Field("pan", "Your PAN?", "pan", placeholder="ABCPK1234D",
                   hint="Demo PANs pin an outcome; any other PAN draws a realistic profile."),
             Field("district", "Which district do you live in?", "choice", DISTRICTS),
@@ -360,6 +368,7 @@ class Intake:
             "applicant": {
                 "name": a["name"],
                 "mobile": a["mobile"],
+                "email": a.get("email"),
                 "pan": a["pan"],
                 "district": a["district"],
                 "state": STATE_OF.get(a["district"]),
@@ -380,6 +389,7 @@ class Intake:
             ("Amount", inr(a["amount"]) if a.get("amount") else ""),
             ("Name", a.get("name", "")),
             ("Mobile", a.get("mobile", "")),
+            ("Email", a.get("email", "")),
             ("PAN", a.get("pan", "")),
             ("District", a.get("district", "")),
         ]
