@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Systems | Crop Loan Desk{% endblock %}
+{% block content %}
+<h1>Systems</h1>
+<p class="lead">The journey never calls a bank system directly. Every read and write goes through a tool on an MCP server, and every MCP server goes through the service bus to a simulated system of truth.</p>
+
+<section class="tile">
+  <h2>What is running</h2>
+  <dl class="pairs">
+    <dt>Layout</dt><dd>{{ "Separate services over HTTP" if settings.mode == "http" else "One process: bus and MCP servers run inside the console" }}</dd>
+    <dt>Service bus</dt><dd>{% if bus.up %}Answering. Business date {{ bus.summary.business_date | day }}, {{ bus.summary.customers }} synthetic customers, {{ bus.summary.loans_booked }} loans booked, {{ bus.summary.loans_disbursed }} paid out{% else %}<span class="pill rose">not answering</span>{% endif %}</dd>
+    <dt>Database</dt><dd>{{ database }}</dd>
+    <dt>Rules</dt><dd>{{ rules_source }}</dd>
+    <dt>Files</dt><dd>{{ documents }} PDFs indexed, stored under <span class="ident">{{ files_dir }}</span></dd>
+    <dt>Sign-in</dt><dd>{{ "Google, any account" if settings.auth_mode == "google" and not settings.allowed_domains else ("Google, " ~ settings.allowed_domains | join(", ")) if settings.auth_mode == "google" else "Demo sign-in" }}{% if settings.underwriters %}. {{ settings.underwriters | length }} named underwriter{{ "s" if settings.underwriters | length != 1 }} can decide cases{% else %}. Every signed-in user can decide cases{% endif %}</dd>
+  </dl>
+</section>
+
+<section>
+  <h2>MCP servers and their tools</h2>
+  <p>A tool marked as writing changes a system of truth. Only the journey's fixed steps may call those; an agent is refused. A tool that needs consent is refused unless the case holds a consent covering that kind of data.</p>
+  <div class="table-wrap">
+  <table class="dense">
+    <thead><tr><th>Server</th><th>Tool</th><th>Does</th><th>Access</th><th>Consent needed</th></tr></thead>
+    <tbody>
+    {% for server, tools in servers.items() %}
+      {% for tool in tools %}
+      <tr>
+        <td>{% if loop.first %}<span class="ident">{{ server }}</span>{% endif %}</td>
+        <td><span class="ident">{{ tool.name }}</span></td>
+        <td>{{ tool.description.split("\n")[0] }}</td>
+        <td>{% if tool.read_only %}Reads{% else %}<strong>Writes</strong>{% endif %}</td>
+        <td>{{ consent_text.get(tool.consent, tool.consent) if tool.consent else "" }}</td>
+      </tr>
+      {% endfor %}
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Service bus catalogue</h2>
+  {% if bus.up %}
+  <div class="table-wrap">
+  <table class="dense">
+    <thead><tr><th>Service</th><th>System of truth</th><th>Call</th><th>Access</th><th>Consent</th></tr></thead>
+    <tbody>
+    {% for service in bus.catalogue %}
+      <tr>
+        <td><span class="ident">{{ service.id }}</span></td>
+        <td>{{ service.system | first_upper }}</td>
+        <td><span class="ident">{{ service.method }} {{ service.path }}</span></td>
+        <td>{% if service.writes %}<strong>Writes</strong>{% else %}Reads{% endif %}</td>
+        <td>{{ "Needed" if service.consent else "" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p>The service bus is not answering, so its catalogue cannot be shown.</p>
+  {% endif %}
+</section>
+
+{% include "_faults.html" %}
+{% endblock %}

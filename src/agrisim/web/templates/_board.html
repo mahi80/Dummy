@@ -1,0 +1,27 @@
+{% from "_journey.html" import mini %}
+<section id="board" class="board-wrap" hx-get="/partials/board" hx-trigger="every {{ "2s" if busy else "8s" }}" hx-swap="outerHTML" aria-live="off">
+  <p class="lead">{{ headline }}</p>
+  <div class="board">
+    {% for column in columns %}
+    <section class="col" aria-labelledby="col-{{ column.key }}">
+      <h2 id="col-{{ column.key }}">{{ column.name }} <span class="pill {{ column.colour }} count">{{ column.cases | length }}</span></h2>
+      {% for case in column.cases %}
+      <a class="card {{ column.colour }}" id="card-{{ case.case_id }}" href="/cases/{{ case.case_id }}">
+        <span class="card-name">{{ case.customer_name or case.customer_id }}</span>
+        <span class="card-ask">{{ case.requested_amount | inr }} for {{ case.crop }}, {{ "%g" | format(case.acres) }} acres</span>
+        {{ mini(case.stations) }}
+        <span class="card-status">{{ status_text(case) }}{% if case.amount %}, {{ case.amount | inr }}{% endif %}</span>
+        <span class="card-when">{% if column.key == "needs_you" %}Waiting {{ case.updated_at | since }}{% else %}{{ case.updated_at | ago | capitalize }}{% endif %}</span>
+      </a>
+      {% else %}
+      <p class="empty">
+        {%- if column.key == "in_flight" %}Nothing is moving. Start an application above.
+        {%- elif column.key == "needs_you" %}No case is waiting for an underwriter.
+        {%- elif column.key == "paid" %}No loan has been paid out yet.
+        {%- else %}No application has been declined or stopped.{% endif -%}
+      </p>
+      {% endfor %}
+    </section>
+    {% endfor %}
+  </div>
+</section>

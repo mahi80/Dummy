@@ -1,0 +1,230 @@
+"""The credit memo an underwriter reads before deciding a case.
+
+The memo is assembled from the case's facts by a template, and every figure
+names the system it came from. A language model is optional: when one is
+configured it adds a short narrative, which is kept only if every number in it
+also appears in the facts.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date
+from typing import Any
+
+from agrisim.money import inr
+
+
+def _yes_no(value: Any) -> str:
+    return "not available" if value is None else "yes" if value else "no"
+
+
+def _value(value: Any, suffix: str = "") -> str:
+    return "not available" if value is None else f"{value}{suffix}"
+
+
+def template_memo(state: dict[str, Any], today: date) -> str:
+    app, facts, decision = state["application"], state["facts"], state["decision"]
+    f, customer = decision["features"], facts["customer"]
+    address, kyc = customer["address"], customer["kyc"]
+    rule_set, limit, offer = decision["rule_set"], decision["limit"], decision["offer"]
+    land, bureau = facts.get("land"), facts.get("bureau")
+
+    lines = [
+        f"## Credit memo: {customer['name']}, {app['crop']} loan of {inr(app['requested_amount'])}",
+        f"Case {state['case_id']}. Prepared by the system on {today.isoformat()} for underwriter "
+        f"review. Decided under rule set {rule_set['id']}.",
+        "## Why this case needs you",
+    ]
+    lines.append(
+        "\n".join(
+            f"- {r['text']} ({r['policy_ref']})" for r in decision["reasons"] if r["kind"] != "info"
+        )
+    )
+
+    lines += [
+        "## Applicant",
+        "\n".join(
+            [
+                f"- {customer['name']}, customer {customer['customer_id']} since "
+                f"{customer['customer_since']} ({_value(f['vintage_months'])} months). "
+                f"{address['village']}, {address['district']}, {address['state']}. "
+                "Source: core banking.",
+                f"- KYC {kyc['status']}, last updated {kyc['last_updated']}, risk {kyc['risk']}; "
+                f"update overdue: {_yes_no(f['kyc_update_due'])}. Source: core banking.",
+                f"- Name match with the central KYC record: {_value(f['kyc_name_match'])}. "
+                "Source: central KYC registry.",
+                f"- Watchlist hit: {_yes_no(f['watchlist_hit'])}. Source: watchlist screening.",
+            ]
+        ),
+        "## Land and crop",
+    ]
+    if land:
+        land_line = (
+            f"- Land record in the name of {land['owner_name']}: {land['total_area_acres']} acres, "
+            f"charge recorded: {_yes_no(f['land_encumbered'])}; name match "
+            f"{_value(f['land_name_match'])}. Source: land records."
+        )
+    else:
+        land_line = "- Land record: not available."
+    lines.append(
+        "\n".join(
+            [
+                land_line,
+                f"- {app['crop'].capitalize()} sown this {app['season']} season: "
+                f"{_value(f['sown_acres'], ' acres')}; claimed {app['acres']} acres; verified "
+                f"{f['verified_acres']} acres. Source: crop-sown registry.",
+                f"- Scale of finance: {inr(f['scale_of_finance'])} an acre. "
+                "Source: reference data.",
+            ]
+        )
+    )
+
+    lines.append("## Credit and behaviour")
+    if bureau and bureau.get("found"):
+        bureau_line = (
+            f"- Bureau score {bureau['score']}, worst delay in 24 months "
+            f"{bureau['max_dpd_24m']} days, written off: {_yes_no(bureau['written_off_24m'])} "
+            f"(report {bureau['report_id']}). Source: credit bureau."
+        )
+    elif bureau:
+        bureau_line = "- No credit bureau history: new to credit. Source: credit bureau."
+    else:
+        bureau_line = "- Credit bureau report: not available."
+    lines.append(
+        "\n".join(
+            [
+                bureau_line,
+                f"- Savings account: credits in {_value(f['months_with_credits'])} of the last 12 "
+                f"months, {inr(f['annual_credits'])} in total, {_value(f['inflow_cover'])} times "
+                "the amount asked. Source: core banking.",
+                f"- Worst delay on loans with the bank in 12 months: "
+                f"{_value(f['bank_max_dpd_12m'], ' days')}. Source: core banking.",
+            ]
+        )
+    )
+
+    lines.append(f"## Score: {decision['score']} of 100")
+    lines.append(
+        "\n".join(
+            f"- {line['label']}: {line['points']} of {line['max']}"
+            + (f" ({line['text']})" if line.get("text") else "")
+            for line in decision["scorecard"]
+        )
+    )
+
+    lines.append("## Limit and proposed terms")
+    if limit:
+        terms = [
+            f"- Crop component {inr(limit['crop_component'])} "
+            f"({inr(limit['scale_of_finance'])} x {limit['verified_acres']} acres), plus "
+            f"{inr(limit['household_component'])} household and "
+            f"{inr(limit['maintenance_component'])} maintenance: eligible limit "
+            f"{inr(limit['eligible'])}.",
+            f"- Collateral-free up to {inr(limit['collateral_free_cap'])}.",
+        ]
+    else:
+        terms = ["- No limit could be computed because land or crop data is missing."]
+    if offer:
+        terms.append(
+            f"- Proposed: {inr(offer['amount'])} at {offer['annual_rate_pct']}% a year, "
+            f"{offer['repayment']}, due {offer['due_date']}."
+        )
+    else:
+        terms.append("- No terms are proposed. Set an amount if you approve.")
+    lines.append("\n".join(terms))
+
+    if state.get("data_gaps"):
+        lines.append("## Data that did not arrive")
+        lines.append("\n".join(f"- {gap}" for gap in sorted(state["data_gaps"])))
+
+    requests = state.get("requests") or []
+    supplied = state.get("supplied") or {}
+    asked = [(r["label"], supplied.get(r["key"])) for r in requests]
+    if asked:
+        lines.append("## Documents asked of the applicant")
+        lines.append(
+            "\n".join(
+                f"- {label}: "
+                + ("received, not verified. Check it before sanction." if doc else "not sent.")
+                for label, doc in asked
+            )
+        )
+
+    refs = state.get("policy_refs") or []
+    if refs:
+        lines.append("## Policy references")
+        lines.append(
+            "\n".join(f"- {ref['heading']}, {ref['title']}, page {ref['page']}" for ref in refs)
+        )
+    return "\n\n".join(lines)
+
+
+def numbers_in(text: str) -> set[str]:
+    """Every number in a text, with grouping commas removed."""
+    return {n.replace(",", "").rstrip(".") for n in re.findall(r"\d[\d,]*(?:\.\d+)?", text)}
+
+
+def unsupported_numbers(narrative: str, facts_text: str) -> set[str]:
+    """Numbers the narrative states that the fact sheet does not."""
+    return numbers_in(narrative) - numbers_in(facts_text)
+
+
+_PROMPT = (
+    "You are helping a bank underwriter. Below is a fact sheet for a crop-loan application. "
+    "Write an assessment of at most five sentences: the strengths, the concerns and what the "
+    "underwriter should check. Use only figures that appear in the fact sheet. Do not recommend "
+    "approval or rejection.\n\nFact sheet:\n"
+)
+
+
+class MemoDrafter:
+    def __init__(self, model: Any | None = None) -> None:
+        """`model` is an optional LangChain chat model."""
+        self._model = model
+
+    @classmethod
+    def from_spec(cls, spec: str | None) -> MemoDrafter:
+        if not spec:
+            return cls()
+        from langchain.chat_models import init_chat_model
+
+        return cls(init_chat_model(spec))
+
+    async def draft(self, state: dict[str, Any], today: date) -> str:
+        memo = template_memo(state, today)
+        if self._model is None:
+            return memo
+        try:
+            reply = await self._model.ainvoke(_PROMPT + memo)
+            narrative = reply.text if isinstance(reply.text, str) else reply.text()
+        except Exception as exc:  # the memo must not depend on a model being up
+            return memo + f"\n\n## Assessment\n\nNo narrative: the language model failed ({exc})."
+        invented = unsupported_numbers(narrative, memo)
+        if invented:
+            note = "Narrative discarded: it stated figures that are not in the facts ({}).".format(
+                ", ".join(sorted(invented))
+            )
+            return memo + f"\n\n## Assessment\n\n{note}"
+        return memo + "\n\n## Assessment (drafted by a language model)\n\n" + narrative.strip()
+
+    async def answer(self, question: str, clauses: str) -> str | None:
+        """Answer an applicant's question from policy clauses, or None to fall back.
+
+        Returns None when no model is configured, the model fails, or its answer
+        states a figure the clauses do not contain.
+        """
+        if self._model is None:
+            return None
+        prompt = (
+            "You are a bank's assistant talking to a farmer who has applied for a crop loan. "
+            "Answer the question in at most three plain sentences, using only the policy "
+            "text below. If the text does not answer it, say you do not know.\n\n"
+            f"Policy text:\n{clauses}\n\nQuestion: {question}"
+        )
+        try:
+            reply = await self._model.ainvoke(prompt)
+            text = reply.text if isinstance(reply.text, str) else reply.text()
+        except Exception:
+            return None
+        return None if unsupported_numbers(text, clauses + " " + question) else text.strip()

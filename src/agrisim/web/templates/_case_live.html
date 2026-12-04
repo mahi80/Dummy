@@ -1,0 +1,323 @@
+{% from "_journey.html" import journey %}
+{% set id = case.case_id %}
+{% set offer = state.offer or (decision.offer if decision else none) %}
+<div id="case-live"{% if not resting %} hx-get="/cases/{{ id }}/live" hx-trigger="every 1s" hx-swap="outerHTML"{% endif %}>
+
+  <header class="case-head">
+    <div>
+      <h1>{{ case.customer_name or case.customer_id }}</h1>
+      <p class="lead">Asked for {{ case.requested_amount | inr }} to grow {{ case.crop }} on {{ "%g" | format(case.acres) }} acres{% if case.district %} in {{ case.district }}{% endif %}.</p>
+      <p class="meta"><span class="ident">{{ id }}</span>, opened {{ case.created_at | when }} by {{ case.created_by }}{% if case.persona %} <span class="pill">scripted applicant</span>{% endif %}</p>
+    </div>
+    <p class="tile {{ colour }} state">
+      <span class="state-name">{{ status_text(case) }}</span>
+      {% if case.amount %}<span class="state-amount">{{ case.amount | inr }}</span>{% endif %}
+    </p>
+  </header>
+
+  {{ journey(stations) }}
+
+  {% if state.notice %}
+  <p class="tile rose notice">{{ state.notice }}</p>
+  {% endif %}
+  {% if case.status == "failed" %}
+  <section class="tile rose notice">
+    <p>The journey stopped on an error. Nothing was lost: the case is saved at its last completed step.</p>
+    <form hx-post="/cases/{{ id }}/retry" hx-target="#case-live" hx-swap="outerHTML">
+      <button class="btn" type="submit">Pick up where it stopped</button>
+    </form>
+  </section>
+  {% endif %}
+
+  <div class="case-grid">
+    <div class="case-main">
+      {% if waiting %}
+      <section class="tile sun review" aria-labelledby="review-h">
+        <h2 id="review-h">Your decision</h2>
+        {% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
+        {% if can_review %}
+        <form hx-post="/cases/{{ id }}/review" hx-target="#case-live" hx-swap="outerHTML" class="stack">
+          <div class="field">
+            <label for="amount">Amount to approve, in rupees</label>
+            <input id="amount" name="amount" type="number" inputmode="numeric" min="1000" max="{{ review_max }}" step="1" value="{{ review_default }}">
+            <p class="hint">{% if decision.limit %}Up to {{ review_max | inr }}, the lower of the amount asked and the eligible limit.{% else %}Up to {{ review_max | inr }}, the amount asked. No limit could be worked out, so say in the note what your amount rests on.{% endif %}</p>
+          </div>
+          <div class="field">
+            <label for="note">Note for the record</label>
+            <textarea id="note" name="note" rows="3" maxlength="2000">{{ note or "" }}</textarea>
+            <p class="hint">Needed when you reject. It goes into the audit trail under your name.</p>
+          </div>
+          <div class="actions">
+            <button class="btn" type="submit" name="action" value="approve">Approve</button>
+            <button class="btn plain" type="submit" name="action" value="reject">Reject</button>
+          </div>
+          <p class="hint">Your decision is recorded as {{ user.id }}.</p>
+        </form>
+        {% else %}
+        <p>You are signed in as a viewer. An underwriter has to decide this case.</p>
+        {% endif %}
+      </section>
+      {% elif problem %}
+      <p class="problem" role="alert">{{ problem }}</p>
+      {% endif %}
+
+      {% if with_applicant %}
+      <section class="tile sky" aria-labelledby="applicant-h">
+        <h2 id="applicant-h">It is the applicant's turn</h2>
+        {% if case.status == "needs_documents" %}
+        <p>The assistant has asked the applicant for {{ requests | map(attribute="label") | map("lower") | join(", ") }}. The case comes to an underwriter once they answer.</p>
+        {% else %}
+        <p>The offer and its Key Fact Statement are with the applicant. Nothing is booked until they accept.</p>
+        {% endif %}
+        <p><a href="/apply/{{ id }}">Open the conversation</a></p>
+      </section>
+      {% endif %}
+
+      {% if requests and not with_applicant %}
+      <section class="tile" aria-labelledby="asked-h">
+        <h2 id="asked-h">Asked of the applicant</h2>
+        <ul class="reasons">
+          {% for wanted in requests %}
+          <li>{% if supplied.get(wanted.key) %}<span class="pill">Sent, not verified</span>{% else %}<span class="pill">Not sent</span>{% endif %} {{ wanted.label }}. Asked because: {{ wanted.because | lower }}.</li>
+          {% endfor %}
+        </ul>
+        <p class="hint">A document from the applicant does not change the decision. Check it before you approve.</p>
+      </section>
+      {% endif %}
+
+      {% if decision %}
+      <section class="tile" aria-labelledby="decision-h">
+        <h2 id="decision-h">Decision</h2>
+        <p class="verdict">
+          {% if decision.lane == "green" %}<span class="pill mint">Straight through</span>
+          {% elif decision.lane == "amber" %}<span class="pill sun">Sent to an underwriter</span>
+          {% else %}<span class="pill rose">Declined by the rules</span>{% endif %}
+          Score {{ decision.score }} of 100
+        </p>
+        <svg class="scorebar" viewBox="0 0 100 12" preserveAspectRatio="none" role="img" aria-label="Score {{ decision.score }} of 100">
+          <rect class="track" x="0" y="2" width="100" height="8"/>
+          <rect class="fill" x="0" y="2" width="{{ decision.score }}" height="8"/>
+          {% if decision.bands %}
+          <line class="band" x1="{{ decision.bands.decline_below }}" y1="0" x2="{{ decision.bands.decline_below }}" y2="12"/>
+          <line class="band" x1="{{ decision.bands.green_from }}" y1="0" x2="{{ decision.bands.green_from }}" y2="12"/>
+          {% endif %}
+        </svg>
+        {% if decision.bands %}<p class="hint">Below {{ decision.bands.decline_below }} the file is declined. From {{ decision.bands.green_from }}, a file with nothing else against it goes straight through.</p>{% endif %}
+
+        <h3>Why</h3>
+        <ul class="reasons">
+          {% for reason in decision.reasons %}
+          <li>
+            <span class="pill">{{ {"hard_stop": "Stops the loan", "referral": "Needs a person", "info": "For information"}[reason.kind] }}</span>
+            {{ reason.text }}
+            <a class="ref" href="/policy?q={{ reason.policy_ref | urlencode }}">{{ reason.policy_ref }}</a>
+          </li>
+          {% else %}
+          <li>No rule fired. Nothing stopped this file or sent it to a person.</li>
+          {% endfor %}
+        </ul>
+        <p class="hint">Decided by rule set <span class="ident">{{ decision.rule_set.id }}</span>. No language model takes part in the decision.</p>
+
+        <details>
+          <summary>Scorecard</summary>
+          <table class="dense">
+            <thead><tr><th>What was scored</th><th class="num">Points</th><th>Share</th><th>Note</th></tr></thead>
+            <tbody>
+            {% for row in decision.scorecard %}
+              <tr>
+                <td>{{ row.label }}</td>
+                <td class="num">{{ row.points }} of {{ row.max }}</td>
+                <td><svg class="minibar" viewBox="0 0 {{ row.max }} 6" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="{{ row.max }}" height="6"/><rect class="fill" width="{{ row.points }}" height="6"/></svg></td>
+                <td>{{ row.text or "" }}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </details>
+        <details>
+          <summary>Every rule that was checked</summary>
+          <table class="dense">
+            <thead><tr><th>Rule</th><th>Kind</th><th>Policy clause</th><th>Result</th></tr></thead>
+            <tbody>
+            {% for rule in decision.rule_trace %}
+              <tr>
+                <td><span class="ident">{{ rule.id }}</span></td>
+                <td>{{ "Stops the loan" if rule.kind == "hard_stops" else "Needs a person" }}</td>
+                <td>{{ rule.policy_ref }}</td>
+                <td>{% if rule.triggered %}<strong>Fired</strong>{% else %}Did not fire{% endif %}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </details>
+        {% if state.policy_refs %}
+        <details>
+          <summary>What the policy says</summary>
+          {% for ref in state.policy_refs %}
+          <blockquote class="clause">
+            <p>{{ ref.content }}</p>
+            <footer>{{ ref.title }}, page {{ ref.page }}</footer>
+          </blockquote>
+          {% endfor %}
+        </details>
+        {% endif %}
+      </section>
+      {% endif %}
+
+      {% if state.memo %}
+      <section class="tile memo" aria-labelledby="memo-h">
+        <h2 id="memo-h">Credit memo</h2>
+        {{ memo_html(state.memo) }}
+      </section>
+      {% endif %}
+    </div>
+
+    <aside class="case-side">
+      {% if offer %}
+      <section class="tile" aria-labelledby="terms-h">
+        <h2 id="terms-h">{{ "Loan" if state.loan else "Terms" }}</h2>
+        <dl class="pairs">
+          <dt>Amount</dt><dd>{{ offer.amount | inr }}</dd>
+          <dt>Interest</dt><dd>{{ offer.annual_rate_pct }}% a year</dd>
+          <dt>Processing fee</dt><dd>{{ offer.processing_fee | inr }}</dd>
+          <dt>Yearly cost, all in</dt><dd>{{ offer.apr_pct }}%</dd>
+          <dt>Repay by</dt><dd>{{ offer.due_date | day }}</dd>
+          <dt>How</dt><dd>{{ offer.repayment | capitalize }}</dd>
+          <dt>Cooling-off</dt><dd>{{ offer.cooling_off_days }} days</dd>
+          {% if offer.security_required is defined %}<dt>Security</dt><dd>{{ "Needed: above the collateral-free limit" if offer.security_required else "Not needed" }}</dd>{% endif %}
+          {% if state.loan %}
+          <dt>Loan account</dt><dd><span class="ident">{{ state.loan.loan_id }}</span></dd>
+          <dt>Paid into</dt><dd><span class="ident">{{ state.disbursal.account_no }}</span></dd>
+          <dt>Payment reference</dt><dd><span class="ident">{{ state.disbursal.reference }}</span></dd>
+          <dt>Approved by</dt><dd>{{ state.review.officer if state.review else "The rules, with no person involved" }}</dd>
+          {% endif %}
+        </dl>
+      </section>
+      {% endif %}
+
+      {% if decision %}
+      <section class="tile" aria-labelledby="limit-h">
+        <h2 id="limit-h">Limit</h2>
+        {% if limit_lines %}
+        <dl class="pairs sum">
+          {% for label, value in limit_lines %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
+        </dl>
+        <p class="hint">Up to {{ decision.limit.collateral_free_cap | inr }} needs no security.</p>
+        {% else %}
+        <p>No limit could be worked out, because land or crop data is missing.</p>
+        {% endif %}
+      </section>
+      {% endif %}
+
+      <section class="tile" aria-labelledby="docs-h">
+        <h2 id="docs-h">Documents</h2>
+        {% if documents %}
+        <ul class="docs">
+          {% for doc in documents %}
+          <li>
+            {% if doc.missing %}
+            <span class="doc-title">{{ doc.title }} <span class="pill rose">file missing</span></span>
+            {% if doc.can_restore %}
+            <form hx-post="/documents/{{ doc.doc_id }}/restore" hx-target="#case-live" hx-swap="outerHTML">
+              <button class="btn plain small" type="submit">Create it again</button>
+            </form>
+            {% else %}
+            <span class="hint">Only the applicant has the original. Ask them to send it again.</span>
+            {% endif %}
+            {% else %}
+            <a href="/documents/{{ doc.doc_id }}" target="_blank" rel="noopener">{{ doc.title }}</a>
+            {% endif %}
+            <span class="hint">{{ doc.path.rsplit(".", 1)[-1] | upper }}, {{ doc.pages }} page{{ "s" if doc.pages != 1 }}, {{ (doc.bytes / 1024) | round(1) }} KB{% if doc.from_applicant %}. Not verified{% endif %}</span>
+            <span class="hash" title="SHA-256 of the stored file">{{ doc.sha256[:16] }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        <p class="hint">Stored as files on disk. The database keeps each file's path and checksum.</p>
+        {% else %}
+        <p>No document yet. The memo, Key Fact Statement and sanction letter appear as the case reaches them.</p>
+        {% endif %}
+      </section>
+    </aside>
+  </div>
+
+  {% if facts %}
+  <section class="facts" aria-labelledby="facts-h">
+    <h2 id="facts-h">What each source said</h2>
+    <div class="fact-grid">
+      {% for group in facts %}
+      <div class="fact-group">
+        <h3>{{ group.source }}{% if group.gap %} <span class="pill rose">did not answer</span>{% endif %}</h3>
+        <dl class="pairs">
+          {% for label, value in group.rows %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
+        </dl>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="audit" aria-labelledby="audit-h">
+    <div class="audit-head">
+      <h2 id="audit-h">Audit trail</h2>
+      {% if check.ok %}<span class="pill mint">Chain verified, {{ check.records }} records</span>
+      {% else %}<span class="pill rose">Chain broken at record {{ check.broken_at }}</span>{% endif %}
+      <a href="/cases/{{ id }}/audit.json">Download as JSON</a>
+    </div>
+    <p class="hint">Each record carries a hash of the one before it, and the database refuses edits and deletions. A changed, missing or reordered record breaks the chain.</p>
+    <label class="check"><input type="checkbox" id="hide-tools"> Hide tool calls</label>
+    <div class="table-wrap">
+    <table class="dense restack">
+      <thead><tr><th class="num">No.</th><th>Time</th><th>Who</th><th>Kind</th><th>What happened</th></tr></thead>
+      <tbody>
+      {% for record in trail %}
+        <tr data-kind="{{ record.kind }}">
+          <td class="num">{{ record.seq }}</td>
+          <td class="tab">{{ record.time }}</td>
+          <td>{{ record.actor }}</td>
+          <td>{{ record.kind_text }}</td>
+          <td>
+            <details>
+              <summary>{{ record.summary }}</summary>
+              <pre>{{ record.detail_text }}</pre>
+              <p class="hash">hash {{ record.hash }}<br>previous {{ record.prev_hash }}</p>
+            </details>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  {% if resting %}
+  <section class="bus" aria-labelledby="bus-h">
+    <details>
+      <summary id="bus-h">What the service bus recorded{% if bus_records %} ({{ bus_records | length }} calls){% endif %}</summary>
+      {% if bus_records is none %}
+      <p>The service bus is not answering, so its own record of this case cannot be shown.</p>
+      {% elif bus_records %}
+      <p class="hint">The bus keeps its own log, separate from the audit trail above. The two should tell the same story.</p>
+      <div class="table-wrap">
+      <table class="dense">
+        <thead><tr><th>Time</th><th>Caller</th><th>Service</th><th>Consent</th><th class="num">Status</th><th class="num">Took</th></tr></thead>
+        <tbody>
+        {% for record in bus_records %}
+          <tr>
+            <td class="tab">{{ record.ts | clock }}</td>
+            <td><span class="ident">{{ record.consumer }}</span></td>
+            <td><span class="ident">{{ record.service }}</span></td>
+            <td>{% if record.consent_id %}<span class="ident">{{ record.consent_id }}</span>{% endif %}</td>
+            <td class="num">{{ record.status }}</td>
+            <td class="num">{{ record.ms }} ms</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% else %}
+      <p>The bus has no record of this case. It keeps its log only while it is running.</p>
+      {% endif %}
+    </details>
+  </section>
+  {% endif %}
+</div>

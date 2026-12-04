@@ -1,0 +1,6 @@
+# Always check text files out with Unix line endings, so the Docker build and the
+# shell commands work the same on Linux, macOS and Windows with WSL.
+* text=auto eol=lf
+*.woff2 binary
+*.png binary
+*.pdf binary

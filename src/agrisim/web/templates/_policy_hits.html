@@ -1,0 +1,12 @@
+<div id="hits" class="hits" aria-live="polite">
+  {% if hits %}
+    {% for hit in hits %}
+    <blockquote class="clause">
+      <p>{{ hit.content }}</p>
+      <footer>{{ hit.title }}, page {{ hit.page }}. Match {{ "%.2f" | format(hit.score) }}</footer>
+    </blockquote>
+    {% endfor %}
+  {% elif q | length >= 3 %}
+    <p>Nothing in the policy library matches that. Try other words.</p>
+  {% endif %}
+</div>

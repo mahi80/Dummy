@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Needs you | Crop Loan Desk{% endblock %}
+{% block content %}
+<h1>Needs you</h1>
+<p class="lead">Cases the rules could not clear on their own, longest wait first.</p>
+{% if rows %}
+<div class="table-wrap">
+<table class="dense restack">
+  <thead><tr><th>Applicant</th><th>District</th><th class="num">Asked</th><th class="num">Score</th><th>Why it stopped</th><th>Waiting</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td><a href="/cases/{{ row.case_id }}">{{ row.customer_name or row.customer_id }}</a></td>
+      <td>{{ row.district or "" }}</td>
+      <td class="num">{{ row.requested_amount | inr }}</td>
+      <td class="num">{{ row.score if row.score is not none else "" }}</td>
+      <td>{{ row.reasons | join("; ") }}</td>
+      <td>{{ row.updated_at | since }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="tile empty-page">No case is waiting. When the rules send a case to an underwriter, it shows up here.</p>
+{% endif %}
+{% endblock %}

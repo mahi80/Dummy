@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ case.customer_name or "Application" }}, by chat | Crop Loan Desk{% endblock %}
+{% block content %}
+<section class="chat">
+  <p class="back"><a href="/apply">Start another application</a></p>
+  {% include "_chat_live.html" %}
+  <form class="ask" hx-post="/apply/{{ case.case_id }}/ask" hx-target="#chat-live" hx-swap="outerHTML" data-reset>
+    <label for="question">Ask the assistant a question</label>
+    <div class="search-row">
+      <input id="question" name="question" maxlength="300" required minlength="3" autocomplete="off" placeholder="Why do you need my land record?">
+      <button class="btn plain" type="submit">Ask</button>
+    </div>
+    <p class="hint">Answers come from the bank's policy library, with the clause named. The assistant does not decide anything: the rules and the loan officer do.</p>
+  </form>
+</section>
+{% endblock %}

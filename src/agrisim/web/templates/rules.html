@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Rules | Crop Loan Desk{% endblock %}
+{% block content %}
+<h1>Rules</h1>
+<p class="lead">The decision step reads the active rule set fresh for every case. Change the stored document and the next case is decided under the new version; no code is redeployed.</p>
+
+<section class="tile">
+  <h2>{{ rule_set.title }}</h2>
+  <dl class="pairs">
+    <dt>Rule set</dt><dd><span class="ident">{{ rule_set._id }}</span></dd>
+    <dt>Version</dt><dd>{{ rule_set.version }}</dd>
+    <dt>Approved by</dt><dd>{{ rule_set.approved_by }}</dd>
+    <dt>In force from</dt><dd>{{ rule_set.effective_from | day }}</dd>
+    <dt>Read from</dt><dd>{{ source }}</dd>
+  </dl>
+  {% if not from_mongo %}
+  <p class="hint">No MongoDB is configured on this server, so the rules come from the file shipped with the code. Set <code>AGRISIM_MONGO_URL</code> to keep them in MongoDB.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Stored versions</h2>
+  <div class="table-wrap">
+  <table class="dense">
+    <thead><tr><th>Rule set</th><th class="num">Version</th><th>Status</th><th>Approved by</th><th>In force from</th></tr></thead>
+    <tbody>
+    {% for version in versions %}
+      <tr><td><span class="ident">{{ version._id }}</span></td><td class="num">{{ version.version }}</td><td>{{ version.status | capitalize }}</td><td>{{ version.approved_by }}</td><td>{{ version.effective_from | day }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Rules that stop a loan</h2>
+  <div class="table-wrap">
+  <table class="dense">
+    <thead><tr><th>Rule</th><th>What the applicant is told</th><th>Fires when</th><th>Policy clause</th></tr></thead>
+    <tbody>
+    {% for rule in rule_set.hard_stops %}
+      <tr><td><span class="ident">{{ rule.id }}</span></td><td>{{ rule.text }}</td><td><span class="ident">{{ describe_condition(rule.when, rule_set.params) }}</span></td><td><a href="/policy?q={{ rule.policy_ref | urlencode }}">{{ rule.policy_ref }}</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Rules that send a case to an underwriter</h2>
+  <div class="table-wrap">
+  <table class="dense">
+    <thead><tr><th>Rule</th><th>What the underwriter is told</th><th>Fires when</th><th>Policy clause</th></tr></thead>
+    <tbody>
+    {% for rule in rule_set.referrals %}
+      <tr><td><span class="ident">{{ rule.id }}</span></td><td>{{ rule.text }}</td><td><span class="ident">{{ describe_condition(rule.when, rule_set.params) }}</span></td><td><a href="/policy?q={{ rule.policy_ref | urlencode }}">{{ rule.policy_ref }}</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Scorecard</h2>
+  <p>Seven things are scored, for up to 100 points.</p>
+  <div class="table-wrap">
+  <table class="dense">
+    <thead><tr><th>What is scored</th><th>Read from</th><th class="num">Most points</th><th>Bands, first match wins</th></tr></thead>
+    <tbody>
+    {% for factor in rule_set.scorecard %}
+      <tr>
+        <td>{{ factor.label }}</td>
+        <td><span class="ident">{{ factor.fact }}</span></td>
+        <td class="num">{{ factor.max }}</td>
+        <td>{% for band in factor.bins %}{{ describe_bin(band) }}: {{ band.points }}{% if not loop.last %}; {% endif %}{% endfor %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<div class="two-up">
+  <section>
+    <h2>Pricing</h2>
+    <table class="dense">
+      <thead><tr><th>Applies when</th><th class="num">Interest a year</th></tr></thead>
+      <tbody>
+      {% for row in rule_set.pricing %}
+        <tr><td><span class="ident">{{ describe_condition(row.when, rule_set.params) if row.when else "anything else" }}</span></td><td class="num">{{ row.annual_rate_pct }}%</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  <section>
+    <h2>Settings the rules refer to</h2>
+    <table class="dense">
+      <thead><tr><th>Name</th><th>Value</th></tr></thead>
+      <tbody>
+      {% for name, value in rule_set.params.items() %}
+        <tr><td><span class="ident">{{ name }}</span></td><td>{{ value | tojson }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% endblock %}

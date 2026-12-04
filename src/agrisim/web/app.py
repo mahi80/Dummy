@@ -1,0 +1,937 @@
+"""The web console: FastAPI, Jinja templates and HTMX.
+
+The console starts applications, shows each one moving along its journey, and
+gives an underwriter the memo, the facts and the complete audit trail next to the
+approve and reject buttons. It talks to the journey and the stores directly, and
+reaches the bank's systems only the way the journey does: through the tool gateway.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import secrets
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
+from starlette.middleware.sessions import SessionMiddleware
+
+from agrisim.config import Settings
+from agrisim.documents import ensure_policy_library, search_policy
+from agrisim.journey import paperwork
+from agrisim.journey.runner import ReviewError
+from agrisim.money import inr
+from agrisim.platform import Platform, open_platform
+from agrisim.stores.base import NEEDS_DOCUMENTS, NEEDS_REVIEW, OFFER_MADE, RUNNING
+from agrisim.web import auth, view
+from agrisim.world import make_application
+from agrisim.world.generator import BASE_SCALE_OF_FINANCE
+
+log = logging.getLogger("agrisim.web")
+
+HERE = Path(__file__).parent
+CASE_ID = re.compile(r"CASE-[0-9A-F]{8}")
+CROPS = tuple(BASE_SCALE_OF_FINANCE)
+PRODUCT = "crop-loan"
+MEDIA_TYPES = {"pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg"}
+# Below this similarity a policy passage is not treated as an answer to a question.
+ANSWER_FLOOR = 0.18
+BUS_DOWN = (
+    "The service bus is not answering, so new applications cannot be started. "
+    "Cases already here are safe, and this page will work again when the bus is back."
+)
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; object-src 'none'; "
+        "base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+}
+
+
+class NotFound(Exception):
+    pass
+
+
+def memo_html(text: str) -> Markup:
+    """Render the memo's small markdown subset (headings, bullets, paragraphs) safely."""
+    parts: list[str] = []
+    in_list = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if in_list and not line.startswith("- "):
+            parts.append("</ul>")
+            in_list = False
+        if not line:
+            continue
+        if line.startswith("## "):
+            parts.append(f"<h3>{escape(line[3:])}</h3>")
+        elif line.startswith("- "):
+            if not in_list:
+                parts.append("<ul>")
+                in_list = True
+            parts.append(f"<li>{escape(line[2:])}</li>")
+        else:
+            parts.append(f"<p>{escape(line)}</p>")
+    if in_list:
+        parts.append("</ul>")
+    return Markup("\n".join(parts))
+
+
+def create_web_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    templates = Jinja2Templates(directory=HERE / "templates")
+    templates.env.filters.update(
+        inr=inr,
+        when=view.when,
+        day=view.day,
+        clock=view.clock,
+        ago=view.ago,
+        since=view.since,
+        initials=view.initials,
+        first_upper=view.first_upper,
+    )
+    templates.env.globals.update(
+        memo_html=memo_html,
+        status_text=view.status_text,
+        describe_condition=view.describe_condition,
+        describe_bin=view.describe_bin,
+        consent_text=view.CONSENT_TEXT,
+    )
+    tasks: set[asyncio.Task] = set()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        async with open_platform(settings) as platform:
+            app.state.platform = platform
+            await _recover_interrupted(platform)
+            log.info(
+                "console ready: mode=%s sign-in=%s store=%s",
+                settings.mode, settings.auth_mode, platform.store.backend,
+            )  # fmt: skip
+            try:
+                yield
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+    app = FastAPI(
+        title="agriSimulation console",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    secure = bool(settings.public_url and settings.public_url.startswith("https://"))
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        if not request.url.path.startswith("/static/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
+    # Added last so it wraps the middleware above: the session is ready before any handler.
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=settings.session_secret or secrets.token_urlsafe(32),
+        session_cookie="agrisim_session",
+        same_site="lax",
+        https_only=secure,
+        max_age=8 * 3600,
+    )
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    app.include_router(auth.build_router(settings, templates))
+
+    # --- plumbing --------------------------------------------------------------
+
+    def platform_of(request: Request) -> Platform:
+        return request.app.state.platform
+
+    def spawn(coroutine: Any) -> None:
+        """Run a journey in the background. Whatever happens to it is logged."""
+
+        async def guarded() -> None:
+            try:
+                await coroutine
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("a background journey stopped unexpectedly")
+
+        task = asyncio.create_task(guarded())
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+    async def render(
+        request: Request, name: str, context: dict | None = None, status: int = 200
+    ) -> Response:
+        user = auth.require_user(request)
+        cases = (context or {}).get("cases")
+        if cases is None:
+            cases = await platform_of(request).store.list_cases()
+        base = {
+            "user": user,
+            "csrf": auth.csrf_token(request),
+            "waiting_count": sum(1 for case in cases if case["status"] == NEEDS_REVIEW),
+            "is_underwriter": auth.can_review(settings, user),
+            "settings": settings,
+            "path": request.url.path,
+        }
+        return templates.TemplateResponse(request, name, base | (context or {}), status_code=status)
+
+    def case_id_or_404(case_id: str) -> str:
+        if not CASE_ID.fullmatch(case_id):
+            raise NotFound
+        return case_id
+
+    @app.exception_handler(auth.NotSignedIn)
+    async def on_not_signed_in(request: Request, exc: auth.NotSignedIn):
+        return auth.login_redirect(request)
+
+    @app.exception_handler(auth.BadRequestToken)
+    async def on_bad_token(request: Request, exc: auth.BadRequestToken):
+        return templates.TemplateResponse(
+            request,
+            "message.html",
+            {
+                "title": "That page had gone stale",
+                "body": "Your session changed since the page loaded. Go back, reload and "
+                "try again.",
+            },
+            status_code=403,
+        )
+
+    @app.exception_handler(NotFound)
+    async def on_not_found(request: Request, exc: NotFound):
+        return templates.TemplateResponse(
+            request,
+            "message.html",
+            {"title": "Nothing here", "body": "That case or document does not exist."},
+            status_code=404,
+        )
+
+    @app.exception_handler(Exception)
+    async def on_unexpected(request: Request, exc: Exception):
+        """Anything not handled elsewhere: log it under a reference, show a plain page."""
+        reference = uuid.uuid4().hex[:8].upper()
+        log.error("unexpected error %s on %s %s", reference, request.method, request.url.path,
+                  exc_info=exc)  # fmt: skip
+        if request.headers.get("HX-Request"):
+            # A fragment request: leave the page as it is. The page shows its own notice.
+            return Response(f"Error {reference}", status_code=500, media_type="text/plain")
+        return templates.TemplateResponse(
+            request,
+            "message.html",
+            {
+                "title": "Something went wrong on our side",
+                "body": "The page could not be put together. Nothing was lost: cases are "
+                "saved at their last completed step. If it keeps happening, quote reference "
+                f"{reference}.",
+            },
+            status_code=500,
+        )
+
+    @app.get("/healthz")
+    async def healthz():
+        return {"status": "ok"}
+
+    async def customers_or_none(request: Request) -> list[dict] | None:
+        """The synthetic customers, or None when the bus cannot be reached."""
+        try:
+            return await platform_of(request).sim.customers()
+        except Exception:
+            log.warning("the service bus is not answering")
+            return None
+
+    def read_application(form: Any, customers: list[dict]) -> tuple[dict, dict | None, str | None]:
+        """Check a typed application. Returns (what was entered, the application, a problem)."""
+        entered = {
+            "customer_id": str(form.get("customer_id") or ""),
+            "crop": str(form.get("crop") or ""),
+            "acres": str(form.get("acres") or ""),
+            "requested_amount": str(form.get("requested_amount") or ""),
+        }
+        try:
+            acres = float(entered["acres"])
+            amount = int(float(entered["requested_amount"]))
+        except ValueError:
+            return entered, None, "Enter the acres and the amount as numbers."
+        if entered["customer_id"] not in {c["customer_id"] for c in customers}:
+            return entered, None, "Choose a customer."
+        if entered["crop"] not in CROPS:
+            return entered, None, "Choose a crop."
+        if not 0 < acres <= 100:
+            return entered, None, "Acres must be between 0 and 100."
+        if not 1_000 <= amount <= 5_000_000:
+            return entered, None, "The amount must be between ₹1,000 and ₹50,00,000."
+        return (
+            entered,
+            make_application(entered["customer_id"], amount, entered["crop"], acres),
+            None,
+        )
+
+    # --- desk ------------------------------------------------------------------
+
+    async def cases_with_stations(request: Request) -> list[dict]:
+        store = platform_of(request).store
+        cases = await store.list_cases()
+        for case in cases:
+            if case["status"] in (RUNNING, "failed"):
+                # Only a moving or broken case needs its trail to place it on the line.
+                case["stations"] = view.stations(case, await store.audit_trail(case["case_id"]))
+            else:
+                case["stations"] = view.quick_stations(case)
+        return cases
+
+    async def desk_context(request: Request, **extra: Any) -> dict:
+        cases = await cases_with_stations(request)
+        customers = await customers_or_none(request)
+        bus_down = customers is None
+        customers = customers or []
+        scripted = [c | {"note": view.PERSONA_NOTES.get(c["persona"], "")}
+                    for c in customers if c["persona"]]  # fmt: skip
+        return {
+            "bus_down": bus_down,
+            "cases": cases,
+            "columns": view.board(cases),
+            "headline": view.headline(cases),
+            "busy": any(case["status"] == RUNNING for case in cases),
+            "scripted": scripted,
+            "others": [c for c in customers if not c["persona"]],
+            "crops": CROPS,
+            "form": {"customer_id": "", "crop": "wheat", "acres": "", "requested_amount": ""},
+        } | extra
+
+    @app.get("/")
+    async def desk(request: Request):
+        auth.require_user(request)
+        return await render(request, "desk.html", await desk_context(request))
+
+    @app.get("/partials/board")
+    async def board_partial(request: Request):
+        auth.require_user(request)
+        cases = await cases_with_stations(request)
+        context = {
+            "cases": cases,
+            "columns": view.board(cases),
+            "headline": view.headline(cases),
+            "busy": any(case["status"] == RUNNING for case in cases),
+        }
+        return await render(request, "_board.html", context)
+
+    @app.get("/partials/application")
+    async def application_partial(request: Request, customer_id: str = ""):
+        """Fill the form with a plausible ask for the chosen customer."""
+        auth.require_user(request)
+        form = {"customer_id": customer_id, "crop": "wheat", "acres": "", "requested_amount": ""}
+        if re.fullmatch(r"CUST-\d{4}", customer_id):
+            try:
+                suggested = await platform_of(request).sim.application_for(customer_id)
+                form |= {key: suggested[key] for key in ("crop", "acres", "requested_amount")}
+            except Exception:
+                pass  # leave the fields empty; the person can still type
+        return await render(request, "_application_fields.html", {"form": form, "crops": CROPS})
+
+    async def start_case(
+        request: Request, application: dict, persona: str | None, customers: list[dict]
+    ) -> str:
+        platform, user = platform_of(request), auth.require_user(request)
+        known = {c["customer_id"]: c for c in customers}.get(application["customer_id"], {})
+        case_id = await platform.runner.open_case(
+            application,
+            persona=persona,
+            created_by=user["id"],
+            customer_name=known.get("name"),
+            district=known.get("district"),
+        )
+        spawn(platform.runner.run(case_id))
+        return case_id
+
+    @app.post("/cases")
+    async def create_case(request: Request):
+        auth.require_user(request)
+        await auth.check_csrf(request)
+        platform = platform_of(request)
+        form = await request.form()
+        persona = str(form.get("persona") or "")
+        customers = await customers_or_none(request)
+        if customers is None:
+            context = await desk_context(request, problem=BUS_DOWN)
+            return await render(request, "desk.html", context, status=503)
+
+        if persona:
+            applications = await platform.sim.persona_applications()
+            if persona not in applications:
+                raise NotFound
+            application = applications[persona]
+        else:
+            entered, application, problem = read_application(form, customers)
+            if problem or application is None:
+                context = await desk_context(request, form=entered, problem=problem)
+                return await render(request, "desk.html", context, status=422)
+            if not form.get("consent"):
+                application["consents"] = dict.fromkeys(application["consents"], False)
+            application["accepts_offer"] = bool(form.get("accepts_offer"))
+        case_id = await start_case(request, application, persona or None, customers)
+        return RedirectResponse(f"/cases/{case_id}", status_code=303)
+
+    @app.post("/cases/batch")
+    async def create_batch(request: Request):
+        """Start all nine scripted applications at once."""
+        auth.require_user(request)
+        await auth.check_csrf(request)
+        platform = platform_of(request)
+        customers = await customers_or_none(request)
+        if customers is None:
+            context = await desk_context(request, problem=BUS_DOWN)
+            return await render(request, "desk.html", context, status=503)
+        for persona, application in (await platform.sim.persona_applications()).items():
+            await start_case(request, application, persona, customers)
+        return RedirectResponse("/", status_code=303)
+
+    # --- one case ----------------------------------------------------------------
+
+    async def case_context(request: Request, case_id: str, **extra: Any) -> dict:
+        platform, user = platform_of(request), auth.require_user(request)
+        store = platform.store
+        case = await store.get_case(case_id_or_404(case_id))
+        if case is None:
+            raise NotFound
+        trail = await store.audit_trail(case_id)
+        state = await platform.runner.state(case_id)
+        decision = state.get("decision")
+        resting = case["status"] != RUNNING
+        bus_records: list[dict] | None = None
+        if resting:
+            try:
+                bus_records = await platform.sim.bus_audit(case_id)
+            except Exception:
+                bus_records = None  # the bus is unreachable; the page says so
+
+        limit = (decision or {}).get("limit")
+        requested = float(case["requested_amount"])
+        proposed = ((decision or {}).get("offer") or {}).get("amount")
+        documents = [
+            doc
+            | {
+                "missing": not platform.files.exists(doc["path"]),
+                "from_applicant": doc["kind"] == paperwork.UPLOAD,
+                "can_restore": doc["kind"] in paperwork.GENERATED,
+            }
+            for doc in await store.list_documents(case_id=case_id)
+        ]
+        return {
+            "case": case,
+            "colour": view.colour_of(case),
+            "stations": view.stations(case, trail),
+            "trail": view.audit_rows(trail),
+            "check": await store.verify_audit(case_id),
+            "state": state,
+            "decision": decision,
+            "facts": view.fact_groups(state),
+            "limit_lines": view.limit_lines(limit),
+            "documents": documents,
+            "requests": state.get("requests") or [],
+            "supplied": state.get("supplied") or {},
+            "with_applicant": case["status"] in (NEEDS_DOCUMENTS, OFFER_MADE),
+            "bus_records": bus_records,
+            "resting": resting,
+            "waiting": state["waiting"] and case["status"] == NEEDS_REVIEW,
+            "can_review": auth.can_review(settings, user),
+            "review_max": int(min(requested, limit["eligible"]) if limit else requested),
+            "review_default": int(proposed) if proposed else "",
+        } | extra
+
+    @app.get("/cases/{case_id}")
+    async def case_page(request: Request, case_id: str):
+        auth.require_user(request)
+        return await render(request, "case.html", await case_context(request, case_id))
+
+    @app.get("/cases/{case_id}/live")
+    async def case_live(request: Request, case_id: str):
+        auth.require_user(request)
+        return await render(request, "_case_live.html", await case_context(request, case_id))
+
+    @app.post("/cases/{case_id}/review")
+    async def review_case(request: Request, case_id: str):
+        user = auth.require_user(request)
+        await auth.check_csrf(request)
+        platform = platform_of(request)
+        form = await request.form()
+        note = str(form.get("note") or "")[:2000]
+        problem = None
+        if not auth.can_review(settings, user):
+            problem = "You are signed in as a viewer. Only underwriters can decide a case."
+        else:
+            try:
+                raw = str(form.get("amount") or "").replace(",", "").strip()
+                amount = float(raw) if raw else None
+                answer = await platform.runner.prepare_review(
+                    case_id_or_404(case_id),
+                    action=str(form.get("action") or ""),
+                    officer=user["id"],
+                    amount=amount,
+                    note=note,
+                )
+                spawn(platform.runner.resume(case_id, answer))
+            except ValueError as exc:  # ReviewError is one; so is a non-numeric amount
+                problem = (
+                    str(exc) if isinstance(exc, ReviewError) else "Enter the amount in rupees."
+                )
+        context = await case_context(request, case_id, problem=problem, note=note)
+        # HTMX swaps only successful responses, so the problem travels in a 200.
+        return await render(request, "_case_live.html", context)
+
+    @app.post("/cases/{case_id}/retry")
+    async def retry_case(request: Request, case_id: str):
+        auth.require_user(request)
+        await auth.check_csrf(request)
+        platform = platform_of(request)
+        if await platform.store.move_case(case_id_or_404(case_id), "failed", RUNNING):
+            spawn(platform.runner.retry(case_id))
+        return await render(request, "_case_live.html", await case_context(request, case_id))
+
+    @app.get("/cases/{case_id}/audit.json")
+    async def audit_export(request: Request, case_id: str):
+        """The complete audit trail and the result of checking its hash chain."""
+        auth.require_user(request)
+        store = platform_of(request).store
+        case = await store.get_case(case_id_or_404(case_id))
+        if case is None:
+            raise NotFound
+        body = {
+            "case": case,
+            "verification": await store.verify_audit(case_id),
+            "records": await store.audit_trail(case_id),
+        }
+        return Response(
+            json.dumps(body, indent=2, ensure_ascii=False, default=str),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{case_id}-audit.json"'},
+        )
+
+    async def document_or_404(request: Request, doc_id: str) -> dict:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", doc_id):
+            raise NotFound
+        doc = await platform_of(request).store.get_document(doc_id)
+        if doc is None:
+            raise NotFound
+        return doc
+
+    @app.get("/documents/{doc_id}")
+    async def document(request: Request, doc_id: str):
+        auth.require_user(request)
+        platform = platform_of(request)
+        doc = await document_or_404(request, doc_id)
+        try:
+            data = platform.files.read(doc["path"])
+        except OSError:
+            # The record and its checksum are in the database; the file is not on disk.
+            body = (
+                "This file was sent by the applicant and is no longer on disk. Only they "
+                "have the original, so they need to send it again."
+                if doc["kind"] == paperwork.UPLOAD
+                else "The database still has this document's record and checksum, but its file "
+                "is no longer on disk. Open the case and choose “Create it again” to rebuild "
+                "it from the case. On a host without a persistent disk, files last only "
+                "until the next restart."
+            )
+            return templates.TemplateResponse(
+                request,
+                "message.html",
+                {"title": "The file is no longer on disk", "body": body},
+                status_code=410,
+            )
+        extension = Path(doc["path"]).suffix.lstrip(".").lower()
+        return Response(
+            data,
+            media_type=MEDIA_TYPES.get(extension, "application/octet-stream"),
+            headers={"Content-Disposition": f'inline; filename="{Path(doc["path"]).name}"'},
+        )
+
+    @app.post("/documents/{doc_id}/restore")
+    async def restore_document(request: Request, doc_id: str):
+        """Rebuild a generated PDF whose file has gone, from the case's saved state."""
+        user = auth.require_user(request)
+        await auth.check_csrf(request)
+        platform = platform_of(request)
+        doc = await document_or_404(request, doc_id)
+        if doc["case_id"] is None:
+            # A policy document: the library knows how to write itself out again.
+            await ensure_policy_library(platform.store, platform.files, platform.embedder)
+            return RedirectResponse("/policy", status_code=303)
+        problem = None
+        try:
+            state = await platform.runner.state(doc["case_id"])
+            await paperwork.restore(platform.store, platform.files, doc, state, actor=user["id"])
+        except paperwork.CannotRebuild as exc:
+            problem = f"That document cannot be recreated: {exc}."
+        except OSError as exc:
+            problem = f"The file could not be written: {exc}."
+        context = await case_context(request, doc["case_id"], problem=problem)
+        return await render(request, "_case_live.html", context)
+
+    # --- the applicant's side: applying by chat ---------------------------------------------
+
+    async def chat_context(request: Request, case_id: str, **extra: Any) -> dict:
+        platform = platform_of(request)
+        store = platform.store
+        case = await store.get_case(case_id_or_404(case_id))
+        if case is None:
+            raise NotFound
+        trail = await store.audit_trail(case_id)
+        state = await platform.runner.state(case_id)
+        documents = await store.list_documents(case_id=case_id)
+        status = case["status"]
+        waiting_on = state["waiting_on"]
+        return {
+            "case": case,
+            "state": state,
+            "thread": view.chat_thread(case, state, trail, documents),
+            "stations": view.stations(case, trail),
+            # What the applicant can do now. The status and the pause must agree.
+            "step": (
+                "documents"
+                if status == NEEDS_DOCUMENTS and waiting_on == "documents"
+                else "offer"
+                if status == OFFER_MADE and waiting_on == "offer"
+                else "failed"
+                if status == "failed"
+                else "working"
+                if status == RUNNING
+                else "officer"
+                if status == NEEDS_REVIEW
+                else "done"
+            ),  # fmt: skip
+            "requests": state.get("requests") or [],
+            "can_retry_sources": bool(
+                (state.get("decision") or {}).get("features", {}).get("data_gaps")
+            ),  # fmt: skip
+            "offer": state.get("offer"),
+        } | extra
+
+    @app.get("/apply")
+    async def apply_page(request: Request):
+        auth.require_user(request)
+        customers = await customers_or_none(request)
+        context = {
+            "bus_down": customers is None,
+            "customers": customers or [],
+            "crops": CROPS,
+            "form": {"customer_id": "", "crop": "wheat", "acres": "", "requested_amount": ""},
+        }
+        return await render(request, "apply.html", context)
+
+    @app.post("/apply")
+    async def apply_start(request: Request):
+        auth.require_user(request)
+        await auth.check_csrf(request)
+        form = await request.form()
+        customers = await customers_or_none(request)
+        entered, application, problem = read_application(form, customers or [])
+        if customers is None:
+            problem = BUS_DOWN
+        elif not problem and not form.get("consent"):
+            problem = (
+                "The bank can only read your records if you agree to it. Tick the box to go on."
+            )
+        if problem or application is None:
+            context = {
+                "bus_down": customers is None,
+                "customers": customers or [],
+                "crops": CROPS,
+                "form": entered,
+                "problem": problem,
+            }
+            return await render(request, "apply.html", context, status=422)
+        # A live applicant: the journey will pause to ask them for papers and for their
+        # answer to the offer, instead of assuming either.
+        application |= {"interactive": True, "channel": "chat", "accepts_offer": None}
+        case_id = await start_case(request, application, None, customers)
+        return RedirectResponse(f"/apply/{case_id}", status_code=303)
+
+    @app.get("/apply/{case_id}")
+    async def apply_chat(request: Request, case_id: str):
+        auth.require_user(request)
+        return await render(request, "chat.html", await chat_context(request, case_id))
+
+    @app.get("/apply/{case_id}/live")
+    async def apply_live(request: Request, case_id: str):
+        auth.require_user(request)
+        return await render(request, "_chat_live.html", await chat_context(request, case_id))
+
+    @app.post("/apply/{case_id}/documents")
+    async def apply_documents(request: Request, case_id: str):
+        """The applicant answers a document request: files, "I do not have it", or "read again"."""
+        auth.require_user(request)
+        await auth.check_csrf(request)
+        platform = platform_of(request)
+        state = await platform.runner.state(case_id_or_404(case_id))
+        requests = state.get("requests") or []
+        customer = f"customer:{state.get('application', {}).get('customer_id', '')}"
+        form = await request.form()
+        problem = None
+        try:
+            # Read and check every file before keeping any of them.
+            files: dict[str, bytes] = {}
+            for wanted in requests:
+                upload = form.get(f"file_{wanted['key']}")
+                if upload is None or isinstance(upload, str) or not upload.filename:
+                    continue
+                data = await upload.read(paperwork.MAX_UPLOAD_BYTES + 1)
+                if len(data) > paperwork.MAX_UPLOAD_BYTES:
+                    raise ValueError(f"{wanted['label']}: the file is larger than 5 MB.")
+                if paperwork.sniff_upload(data) is None:
+                    raise ValueError(f"{wanted['label']}: send a PDF, a PNG or a JPEG.")
+                files[wanted["key"]] = data
+            retry = bool(form.get("retry"))
+            answer = await platform.runner.prepare_documents(
+                case_id, supplied=dict.fromkeys((r["key"] for r in requests), None), retry=retry
+            )
+            for wanted in requests:
+                if wanted["key"] in files:
+                    doc = await paperwork.store_upload(
+                        platform.store, platform.files, case_id, wanted, files[wanted["key"]],
+                        actor=customer,
+                    )  # fmt: skip
+                    answer["supplied"][wanted["key"]] = doc["doc_id"]
+            spawn(platform.runner.resume(case_id, answer))
+        except ValueError as exc:  # a file that cannot be taken, or a case that moved on
+            problem = str(exc)
+        except OSError as exc:
+            # The case was claimed but a file could not be written: hand it back.
+            await platform.store.move_case(case_id, RUNNING, NEEDS_DOCUMENTS)
+            problem = f"The file could not be saved ({exc}). Please try again."
+        context = await chat_context(request, case_id, problem=problem)
+        return await render(request, "_chat_live.html", context)
+
+    @app.post("/apply/{case_id}/offer")
+    async def apply_offer(request: Request, case_id: str):
+        auth.require_user(request)
+        await auth.check_csrf(request)
+        platform = platform_of(request)
+        form = await request.form()
+        problem = None
+        try:
+            answer = await platform.runner.prepare_offer_answer(
+                case_id_or_404(case_id), accept=form.get("answer") == "accept"
+            )
+            spawn(platform.runner.resume(case_id, answer))
+        except ReviewError as exc:
+            problem = str(exc)
+        context = await chat_context(request, case_id, problem=problem)
+        return await render(request, "_chat_live.html", context)
+
+    @app.post("/apply/{case_id}/retry")
+    async def apply_retry(request: Request, case_id: str):
+        auth.require_user(request)
+        await auth.check_csrf(request)
+        platform = platform_of(request)
+        if await platform.store.move_case(case_id_or_404(case_id), "failed", RUNNING):
+            spawn(platform.runner.retry(case_id))
+        return await render(request, "_chat_live.html", await chat_context(request, case_id))
+
+    @app.post("/apply/{case_id}/ask")
+    async def apply_ask(request: Request, case_id: str):
+        """A question in the applicant's own words, answered from the policy library."""
+        auth.require_user(request)
+        await auth.check_csrf(request)
+        platform = platform_of(request)
+        store = platform.store
+        case = await store.get_case(case_id_or_404(case_id))
+        if case is None:
+            raise NotFound
+        question = re.sub(r"\s+", " ", str((await request.form()).get("question") or "")).strip()[
+            :300
+        ]
+        if len(question) >= 3:
+            customer = f"customer:{case['customer_id']}"
+            await store.audit(case_id, "chat.question", "The applicant asked a question",
+                              actor=customer, detail={"text": question})  # fmt: skip
+            hits = await search_policy(store, platform.embedder, question, 2)
+            hits = [hit for hit in hits if hit["score"] >= ANSWER_FLOOR]
+            if not hits:
+                text, sources = (
+                    (
+                        "I could not find that in the bank's policy, and I would rather not guess. "
+                        "Someone at your branch can answer it."
+                    ),
+                    [],
+                )
+            else:
+                clauses = "\n".join(hit["content"] for hit in hits)
+                drafted = await platform.drafter.answer(question, clauses)
+                best = hits[0]
+                wording = best["content"].removeprefix(best["heading"] or "").strip()
+                text = drafted or f"The bank's policy says: {wording}"
+                sources = [f"{hit['heading']}, {hit['title']}, page {hit['page']}" for hit in hits]
+                text += f" (Source: {sources[0]}.)"
+            await store.audit(case_id, "chat.answer", "Answered from the policy library",
+                              actor="assistant",
+                              detail={"text": text, "sources": sources,
+                                      "by_model": bool(hits) and bool(drafted)})  # fmt: skip
+        return await render(request, "_chat_live.html", await chat_context(request, case_id))
+
+    # --- queue, rules, policy, systems ----------------------------------------------
+
+    @app.get("/queue")
+    async def queue(request: Request):
+        auth.require_user(request)
+        platform = platform_of(request)
+        cases = await platform.store.list_cases()
+        waiting = sorted(
+            (case for case in cases if case["status"] == NEEDS_REVIEW),
+            key=lambda case: case["updated_at"],
+        )
+        rows = []
+        for case in waiting:
+            decision = (await platform.runner.state(case["case_id"])).get("decision") or {}
+            reasons = [r["text"] for r in decision.get("reasons", []) if r["kind"] != "info"]
+            rows.append(case | {"reasons": reasons, "score": decision.get("score")})
+        return await render(request, "queue.html", {"cases": cases, "rows": rows})
+
+    @app.get("/rules")
+    async def rules(request: Request):
+        auth.require_user(request)
+        platform = platform_of(request)
+        context = {
+            "rule_set": await platform.rules.active(PRODUCT),
+            "versions": await platform.rules.versions(PRODUCT),
+            "source": await platform.rules.ping(),
+            "from_mongo": bool(settings.mongo_url),
+        }
+        return await render(request, "rules.html", context)
+
+    async def policy_hits(request: Request, q: str) -> list[dict]:
+        platform = platform_of(request)
+        query = q.strip()[:200]
+        if len(query) < 3:
+            return []
+        return await search_policy(platform.store, platform.embedder, query, 4)
+
+    @app.get("/policy")
+    async def policy(request: Request, q: str = ""):
+        auth.require_user(request)
+        platform = platform_of(request)
+        context = {
+            "q": q.strip()[:200],
+            "hits": await policy_hits(request, q),
+            "library": await platform.store.list_documents(kind="policy"),
+            "passages": await platform.store.count_chunks(),
+            "embedder": platform.embedder.name,
+            "backend": platform.store.backend,
+        }
+        return await render(request, "policy.html", context)
+
+    @app.get("/policy/search")
+    async def policy_search(request: Request, q: str = ""):
+        auth.require_user(request)
+        context = {"q": q.strip()[:200], "hits": await policy_hits(request, q)}
+        return await render(request, "_policy_hits.html", context)
+
+    async def systems_context(request: Request, **extra: Any) -> dict:
+        platform = platform_of(request)
+        bus: dict[str, Any] = {"up": False, "catalogue": [], "faults": {}, "summary": {}}
+        try:
+            bus = {
+                "up": True,
+                "catalogue": await platform.sim.catalogue(),
+                "faults": await platform.sim.faults(),
+                "summary": await platform.sim.summary(),
+            }
+        except Exception:
+            pass  # shown as "not answering" on the page
+        servers: dict[str, list] = {}
+        for tool in platform.gateway.tools:
+            servers.setdefault(tool.server, []).append(tool)
+        return {
+            "bus": bus,
+            "servers": servers,
+            "database": await platform.store.ping(),
+            "rules_source": await platform.rules.ping(),
+            "files_dir": str(settings.files_dir),
+            "documents": len(await platform.store.list_documents()),
+        } | extra
+
+    @app.get("/systems")
+    async def systems(request: Request):
+        auth.require_user(request)
+        return await render(request, "systems.html", await systems_context(request))
+
+    @app.post("/systems/faults")
+    async def set_fault(request: Request):
+        """Slow down or break one bus service, or all of them, to see how cases cope."""
+        auth.require_user(request)
+        await auth.check_csrf(request)
+        platform = platform_of(request)
+        form = await request.form()
+        problem = None
+        try:
+            if form.get("clear"):
+                await platform.sim.set_faults({})
+            else:
+                service = str(form.get("service") or "*")
+                known = {s["id"] for s in await platform.sim.catalogue()} | {"*"}
+                latency = int(str(form.get("latency_ms") or "0"))
+                fail_pct = float(str(form.get("fail_pct") or "0"))
+                fail_next = int(str(form.get("fail_next") or "0"))
+                if (
+                    service not in known
+                    or not 0 <= latency <= 5000
+                    or not 0 <= fail_pct <= 100
+                    or not 0 <= fail_next <= 100
+                ):
+                    raise ValueError
+                plan = await platform.sim.faults()
+                plan[service] = {
+                    "latency_ms": latency,
+                    "fail_rate": fail_pct / 100,
+                    "fail_next": fail_next,
+                    "status": 503,
+                }
+                await platform.sim.set_faults(plan)
+        except ValueError:
+            problem = (
+                "Use a delay of 0 to 5000 ms, a failure share of 0 to 100% and a count of 0 to 100."
+            )
+        except Exception:
+            problem = "The bus did not accept the change."
+        context = await systems_context(request, problem=problem)
+        return await render(request, "_faults.html", context)
+
+    return app
+
+
+async def _recover_interrupted(platform: Platform) -> None:
+    """Cases left "running" by a previous process can never finish on their own.
+
+    Mark them failed so the console offers to pick them up from the last completed
+    step. Assumes one console process per database.
+    """
+    for case in await platform.store.list_cases(limit=1000):
+        if case["status"] == RUNNING and await platform.store.move_case(
+            case["case_id"], RUNNING, "failed"
+        ):
+            await platform.store.audit(
+                case["case_id"],
+                "case.failed",
+                "The service restarted while this case was in flight",
+                actor="journey",
+                detail={"error": "interrupted by a restart"},
+            )

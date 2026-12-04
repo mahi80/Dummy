@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Apply by chat | Crop Loan Desk{% endblock %}
+{% block content %}
+<section class="chat">
+  <h1>Apply by chat</h1>
+  <p class="lead">This is the applicant's side. You play a farmer applying for a crop loan. The assistant reads the records, asks for any paper that is missing, and comes back with an answer.</p>
+
+  <ol class="thread" aria-label="Conversation">
+    <li class="msg from-bot"><p>Namaste. I can take your crop loan application here. Tell me who you are and what you need, and I will check your records with the bank, the credit bureau and the land office.</p></li>
+  </ol>
+
+  {% if bus_down %}
+  <p class="tile rose notice">The bank's systems are not answering right now, so I cannot start an application. Please try again in a little while.</p>
+  {% else %}
+  <form method="post" action="/apply" class="tile composer stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    {% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
+    <div class="field">
+      <label for="customer_id">I am</label>
+      <select id="customer_id" name="customer_id" required
+              hx-get="/partials/application" hx-target="#app-fields" hx-swap="outerHTML" hx-trigger="change">
+        <option value="">Choose who you are</option>
+        {% for c in customers %}<option value="{{ c.customer_id }}"{% if form.customer_id == c.customer_id %} selected{% endif %}>{{ c.name }}, {{ c.district }}{% if c.persona %} (scripted){% endif %}</option>{% endfor %}
+      </select>
+      <p class="hint">Every name here is a synthetic customer of the simulated bank.</p>
+    </div>
+    {% include "_application_fields.html" %}
+    <label class="check"><input type="checkbox" name="consent" value="1" required> I agree to the bank reading my KYC, credit bureau, land and crop records for this application</label>
+    <button class="btn" type="submit">Send my application</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

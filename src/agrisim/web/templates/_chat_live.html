@@ -1,0 +1,66 @@
+{% from "_journey.html" import journey %}
+{% set id = case.case_id %}
+<div id="chat-live" data-messages="{{ thread | length }}"
+     {% if step == "working" %}hx-get="/apply/{{ id }}/live" hx-trigger="every 1s" hx-swap="outerHTML"
+     {% elif step == "officer" %}hx-get="/apply/{{ id }}/live" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+  <header class="chat-head">
+    <h1>{{ case.customer_name or case.customer_id }}</h1>
+    <p class="meta"><span class="ident">{{ id }}</span>, by chat. <a href="/cases/{{ id }}">See what the bank sees</a></p>
+  </header>
+  {{ journey(stations) }}
+
+  <ol class="thread" aria-label="Conversation" aria-live="polite">
+    {% for message in thread %}
+    <li class="msg from-{{ message.who }}">
+      {% for line in message.text.split("\n") %}<p>{{ line }}</p>{% endfor %}
+      {% if message.doc %}<p><a href="/documents/{{ message.doc.doc_id }}" target="_blank" rel="noopener">{{ message.doc.title }}</a></p>{% endif %}
+    </li>
+    {% endfor %}
+    {% if step == "working" %}
+    <li class="msg from-bot is-working"><p>Working on it<span class="dots" aria-hidden="true"></span></p></li>
+    {% endif %}
+  </ol>
+
+  {% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
+
+  {% if step == "documents" %}
+  <form class="tile sun composer stack" hx-post="/apply/{{ id }}/documents" hx-target="#chat-live" hx-swap="outerHTML" hx-encoding="multipart/form-data">
+    <h2>Send your documents</h2>
+    {% for wanted in requests %}
+    <div class="field">
+      <label for="file_{{ wanted.key }}">{{ wanted.label }}</label>
+      <input id="file_{{ wanted.key }}" name="file_{{ wanted.key }}" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg">
+      <p class="hint">{{ wanted.hint }} Asked because: {{ wanted.because | lower }}.</p>
+    </div>
+    {% endfor %}
+    <p class="hint">PDF, PNG or JPEG, up to 5 MB each. A loan officer checks whatever you send. Sending nothing does not end your application.</p>
+    <div class="actions">
+      <button class="btn" type="submit">Send</button>
+      <button class="btn plain" type="submit" name="none" value="1">I do not have {{ "it" if requests | length == 1 else "these" }}</button>
+      {% if can_retry_sources %}<button class="btn plain" type="submit" name="retry" value="1">Read my records again</button>{% endif %}
+    </div>
+  </form>
+  {% elif step == "offer" and offer %}
+  <form class="tile sun composer stack" hx-post="/apply/{{ id }}/offer" hx-target="#chat-live" hx-swap="outerHTML">
+    <h2>Your offer</h2>
+    <dl class="pairs">
+      <dt>Amount</dt><dd>{{ offer.amount | inr }}</dd>
+      <dt>Interest</dt><dd>{{ offer.annual_rate_pct }}% a year</dd>
+      <dt>Processing fee</dt><dd>{{ offer.processing_fee | inr }}</dd>
+      <dt>Yearly cost, all in</dt><dd>{{ offer.apr_pct }}%</dd>
+      <dt>Repay by</dt><dd>{{ offer.due_date | day }}, in one payment</dd>
+      {% if offer.security_required %}<dt>Security</dt><dd>Needed, because the amount is above the collateral-free limit</dd>{% endif %}
+    </dl>
+    <p><a href="/documents/{{ id }}-kfs" target="_blank" rel="noopener">Read the Key Fact Statement</a></p>
+    <div class="actions">
+      <button class="btn" type="submit" name="answer" value="accept">Accept the offer</button>
+      <button class="btn plain" type="submit" name="answer" value="decline">No, thank you</button>
+    </div>
+    <p class="hint">Nothing is booked until you accept. After you accept you have {{ offer.cooling_off_days }} days to change your mind.</p>
+  </form>
+  {% elif step == "failed" %}
+  <form class="composer" hx-post="/apply/{{ id }}/retry" hx-target="#chat-live" hx-swap="outerHTML">
+    <button class="btn" type="submit">Try again</button>
+  </form>
+  {% endif %}
+</div>

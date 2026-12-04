@@ -1,0 +1,312 @@
+# agriSimulation
+
+A working simulation of an AI-led crop-lending platform for an Indian bank. A loan
+application travels a fixed journey: consent, KYC, bank, bureau, land and crop
+data, a rules decision, then money. Clean files go straight through. The rest
+wait for a person, with the memo, the facts and the complete audit trail beside
+the approve and reject buttons.
+
+The journey is a **LangGraph** graph. It reaches the bank only through **MCP
+servers**, and the MCP servers reach the bank only through a simulated
+**enterprise service bus** with simulated **systems of truth** behind it. Every
+customer, loan, score and policy here is synthetic.
+
+![The desk: applications by where they are](docs/desk.png)
+
+## What is in the box
+
+| Piece | What it does | Built with |
+|---|---|---|
+| Journey | Fixed steps, three pauses for people, retries, resume after a crash | LangGraph, PostgreSQL checkpoints |
+| Tool gateway | The one door to the bank: consent checks, read-only agents, time-outs, retries, audit | FastMCP client |
+| 5 MCP servers | `customer-kyc`, `core-banking`, `loan-system`, `credit-data`, `agri-data` | FastMCP, streamable HTTP |
+| Service bus | 12 catalogued services, access list per caller, consent headers, fault injection | FastAPI |
+| Systems of truth | Core banking, loan system, KYC registry, bureau, land and crop records | Seeded synthetic world |
+| Rules | Scorecard, hard stops, referrals, pricing, document requests, as data | MongoDB |
+| Database and vector store | Cases, consents, audit log, policy passages | PostgreSQL with pgvector |
+| Documents | Policy PDFs, credit memo, Key Fact Statement, sanction letter, applicant uploads | Flat files, checksums in PostgreSQL |
+| Console | Desk, underwriter queue, case page, applicant chat, rules, policy search, systems | FastAPI, Jinja, HTMX |
+| Sign-in | Any Google account, or a demo sign-in when no Google client is set | OpenID Connect |
+
+## Run it
+
+### With Docker (Linux, macOS, Windows with WSL)
+
+```bash
+git clone https://github.com/mahi80/agriSimulation.git
+cd agriSimulation
+docker compose up --build
+```
+
+Open <http://localhost:8000>. That starts nine containers: PostgreSQL with
+pgvector, MongoDB, the service bus, five MCP servers and the console.
+
+| Address | What |
+|---|---|
+| <http://localhost:8000> | Console |
+| <http://localhost:8080/catalogue> | Service bus catalogue |
+| `localhost:54320` | PostgreSQL (user, password and database: `agrisim`) |
+| `localhost:27020` | MongoDB |
+
+`docker compose down` stops it. `docker compose down --volumes` also deletes the data.
+
+### On WSL Ubuntu
+
+It is a plain Linux stack, so both ways of running it work inside WSL 2, and you
+open `http://localhost:8000` from your Windows browser.
+
+- Clone inside the Linux file system (`~/agriSimulation`), not under `/mnt/c`. It is much faster.
+- Docker: either turn on WSL integration for your distro in Docker Desktop, or
+  install Docker Engine inside Ubuntu and start it with `sudo service docker start`.
+- If Windows cannot reach `localhost:8000`, publish on all interfaces and use the
+  WSL address instead: `AGRISIM_BIND=0.0.0.0 docker compose up`, then
+  `hostname -I` inside WSL gives the address.
+- No Docker? Use the next section. It needs only Python.
+
+### Without Docker
+
+Needs Python 3.11 or newer. Ubuntu 24.04 has it.
+
+```bash
+sudo apt install -y python3-venv      # once, on Ubuntu
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+.venv/bin/agrisim demo                # the nine scripted applications in the terminal
+.venv/bin/agrisim stack               # the whole thing on http://localhost:8000
+```
+
+Ubuntu 22.04 ships Python 3.10, which is too old. There, install
+[uv](https://docs.astral.sh/uv/) and let it fetch a newer Python:
+`uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[dev]"`.
+`make install` does the same with uv.
+
+`agrisim stack` starts the bus and the five MCP servers as separate local
+processes and the console in front of them, on <http://localhost:8000>. Ctrl-C
+stops all of it. `agrisim web` is the same console with everything in one process.
+
+Both use in-memory stores unless you point them at databases:
+
+```bash
+export AGRISIM_DATABASE_URL=postgresql://agrisim:agrisim@localhost:54320/agrisim
+export AGRISIM_MONGO_URL=mongodb://localhost:27020
+```
+
+Those addresses are the ones `docker compose up postgres mongo` publishes, if you
+want the databases in Docker and the code on your machine.
+
+## A five-minute tour
+
+1. **Desk.** Press *Send all nine*. Nine scripted applicants set off and the board
+   sorts them: two go straight through, five need an underwriter, two are declined.
+2. **Needs you.** Open a waiting case. Read the memo, the facts by source, the
+   policy clause behind each reason and the audit trail. Approve or reject.
+   Your sign-in name is written to the audit trail.
+3. **Apply by chat.** Be the applicant. Choose *Geeta Kushwaha*: her land record
+   source is down, so the assistant retries, then asks her for a land record
+   extract. Upload any PDF, then approve the case as the underwriter and accept
+   the offer in the chat.
+4. **Systems.** Make `agri.land.get.v1` fail its next two calls and send a clean
+   application: the third attempt succeeds and the case still goes straight through.
+5. **Rules.** The active rule set, as read from MongoDB for every decision.
+
+![A case waiting for an underwriter](docs/case.png)
+
+## How a case travels
+
+```
+intake -> kyc -> [ bank | bureau | land and crop ] -> decide
+decide -> offer -> acceptance -> book and disburse       green: straight through
+decide -> documents -> memo -> underwriter -> offer ...   amber: people are involved
+decide -> decline                                         a rule stops the loan
+```
+
+| Lane | When | What happens |
+|---|---|---|
+| Green | No rule fired, score 65 or more | Offer, Key Fact Statement, acceptance, booking, payout. No person. |
+| Amber | A referral rule fired, or the score is 40 to 64, or data is missing | Applicant may be asked for a document, then an underwriter decides |
+| Decline | A hard stop fired, or the score is below 40 with complete data | Reasons given, review by a person offered, no money moves |
+
+The decision is made by the rule engine alone. No language model takes part in
+it. Only the journey's fixed steps may call the two tools that write (book a
+loan, pay it out); an agent is refused them at the gateway.
+
+### The nine scripted applicants
+
+| Applicant | Shows | Ends |
+|---|---|---|
+| Ramesh Patel | Clean file | Paid, straight through |
+| Anita Singh | Asks for more than the land supports | Paid the capped amount, straight through |
+| Sunita Jadhav | Ask above the collateral-free limit | Underwriter |
+| Mukesh Yadav | No credit history, new to the bank | Underwriter |
+| Dinesh Verma | Land recorded in another name | Underwriter |
+| Geeta Kushwaha | Land record source is down | Underwriter, with a named gap |
+| Prakash Mishra | KYC update overdue | Underwriter |
+| Vijay Thakur | Watchlist match | Declined, and not told why |
+| Santosh Pawar | Loan written off elsewhere | Declined |
+
+## The applicant's chat
+
+`/apply` is the applicant's side of the same journey. A case started there pauses
+for the applicant in two places a scripted case does not:
+
+- **Documents.** When a record is missing or a source did not answer, the rule set
+  says which document would help (`documents`, `ask_for` and `gap_documents` in the
+  rule set). The assistant asks for it. The applicant can upload a PDF, PNG or JPEG
+  (checked by content, 5 MB at most), say they do not have it, or ask for the records
+  to be read again. An upload is never treated as verified data: it does not change
+  the decision, and the underwriter sees it marked *not verified*.
+- **The offer.** Nothing is booked until the applicant accepts after seeing the Key
+  Fact Statement.
+
+Questions typed into the chat are answered from the policy library by vector
+search, with the clause named. With `AGRISIM_LLM` set, a language model words the
+answer from those clauses, and the answer is dropped if it states a figure the
+clauses do not contain. The conversation is rebuilt from the audit trail, so what
+the applicant saw is what the record says happened.
+
+![Applying by chat](docs/chat.png)
+
+## When things break
+
+| What fails | What happens |
+|---|---|
+| A read hits an outage or a time-out | Tried three times, waiting longer each time. Every attempt is in the audit trail. |
+| A read still fails | The source becomes a named gap. The case goes to a person. Nothing is guessed. |
+| A record does not exist (no central KYC record) | Not retried. A referral rule sends the case to a person and the applicant is asked for the document. |
+| Booking or payout fails | The step is run again. Booking is keyed by case and payout by loan, so nothing is booked or paid twice. |
+| An MCP server or the bus restarts | The gateway reconnects on the next call. The console does not need a restart. |
+| A step cannot finish | The case stops at its last saved step, with the error on record. *Pick up where it stopped* resumes it. |
+| The console restarts mid-case | Cases left running are marked for retry at start-up. Paused cases simply wait. |
+| The memo or sanction letter cannot be written | Recorded as failed. The case carries on, and the file can be recreated from the case. |
+| The Key Fact Statement cannot be written | The offer is not made. The borrower must be able to read it first. |
+| A PDF has gone from disk | Shown as missing. *Create it again* rebuilds it from the case and records old and new checksums. |
+| An applicant's upload has gone from disk | Shown as missing. Only the applicant has the original. |
+| The bus is down when you open the desk | The desk still opens, says so, and shows existing cases. |
+| PostgreSQL or MongoDB is still starting | Start-up waits up to a minute. A wrong password fails at once with the reason. |
+| Anything unexpected in the console | A plain page with a reference to quote. The detail goes to the log, not the page. |
+
+Settings: `AGRISIM_TOOL_TIMEOUT_S` (10), `AGRISIM_TOOL_RETRIES` (2 extra attempts),
+`AGRISIM_TOOL_BACKOFF_S` (0.3, doubling).
+
+## Controls
+
+| Control | Where it lives |
+|---|---|
+| Consent before any data pull, bound to one case, with an expiry | Tool gateway, and again on the bus |
+| Each MCP server may call only its own family of bus services | Bus access list |
+| Agents get read-only tools | Tool gateway |
+| Identifiers masked in logs | Tool gateway |
+| Decision by versioned rules, each reason tied to a policy clause | Rule engine, MongoDB, pgvector |
+| Human review for anything not clean; one answer wins | Journey pause, atomic status change |
+| Append-only, hash-chained audit log | PostgreSQL triggers, verified on every case page |
+| A watchlist match is never disclosed to the applicant | Rule set `customer_text` |
+| Sign-in for every page, CSRF token on every change, strict content security policy | Console |
+| MCP servers answer only to their own host name | FastMCP Host and Origin checks |
+
+### The audit log
+
+Each record carries a hash of the record before it, and the table refuses
+`UPDATE`, `DELETE` and `TRUNCATE`. A changed, missing or reordered record breaks
+the chain, and the case page shows where. *Download as JSON* on a case page gives
+the full trail with the verification result. The bus keeps its own separate log
+of every call, shown at the bottom of the case page.
+
+## Rules in MongoDB
+
+Rule sets are documents in `agrisim.rule_sets`. The highest version with
+`status: "active"` is used, and it is read fresh for every decision. To tighten the
+collateral-free limit without touching code:
+
+```bash
+docker compose exec mongo mongosh agrisim --eval '
+  const r = db.rule_sets.findOne({_id: "crop-loan:1"});
+  r._id = "crop-loan:2"; r.version = 2; r.params.collateral_free_cap = 100000;
+  db.rule_sets.insertOne(r);'
+```
+
+The next case is decided under `crop-loan:2`, and its audit record says so.
+
+## Sign in with Google
+
+Any Google account with a verified email can sign in. Without a Google client the
+console uses a demo sign-in that takes your word for your name, which is fine on
+your own machine and wrong anywhere else.
+
+1. In Google Cloud Console, create an OAuth client of type *Web application*.
+2. Add the redirect address: `http://localhost:8000/auth/callback` for local use,
+   and `https://<your-service>.onrender.com/auth/callback` for Render.
+3. Copy `.env.example` to `.env` and fill in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+4. `docker compose up` again.
+
+| Setting | Effect |
+|---|---|
+| `AGRISIM_AUTH` | `auto` (Google if a client is set, else demo), `google`, or `demo` |
+| `AGRISIM_ALLOWED_DOMAINS` | Narrow sign-in to these email domains. Empty: any Google account. |
+| `AGRISIM_UNDERWRITERS` | Emails that may approve or reject. Empty: every signed-in user. |
+| `AGRISIM_SESSION_SECRET` | Signs the session cookie. Empty: a new one at each start. |
+
+## Optional models
+
+Nothing here needs a language model or an API key. Two settings add one:
+
+| Setting | Effect | Needs |
+|---|---|---|
+| `AGRISIM_LLM` | A model writes a short assessment under the credit memo and words the chat's policy answers. Both are dropped if they state a figure that is not in the facts. | The provider's LangChain package and key, for example `pip install langchain-anthropic` and `AGRISIM_LLM=anthropic:<model>`. Not in the Docker image. |
+| `AGRISIM_EMBEDDINGS` | A real embedding model for policy search instead of the hashing embedder. | The same, for example `openai:text-embedding-3-small`. |
+
+## Deploy on Render
+
+`render.yaml` describes one web service and one managed PostgreSQL. On Render,
+choose *New > Blueprint* and pick this repository.
+
+| You are asked for | Give |
+|---|---|
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The OAuth client from the section above |
+| `AGRISIM_MONGO_URL` | A MongoDB connection string. Render has no managed MongoDB; MongoDB Atlas has a free tier. |
+| `AGRISIM_UNDERWRITERS` | Optional list of emails |
+
+Things to know about the free plan:
+
+- The bus and MCP servers run inside the web process there. The split-out topology is what Docker runs.
+- There is no persistent disk, so PDFs are lost on restart. Their records stay, and generated ones can be recreated from the case page. A paid plan can attach the disk that is commented out in `render.yaml`.
+- The free PostgreSQL expires after 30 days, and the service sleeps when idle.
+- The simulated bank lives in memory, so loans booked before a restart are gone from it while the cases remain.
+
+## Project layout
+
+```
+src/agrisim/
+  world/         the synthetic customers, accounts, land, bureau files
+  sot/           simulated systems of truth
+  esb/           the service bus and fault injection
+  mcp_servers/   five MCP servers
+  journey/       gateway, graph, runner, memo, paperwork
+  rules/         rule engine and the bundled rule set
+  stores/        PostgreSQL, MongoDB, files, in-memory stand-ins
+  documents/     PDFs, policy texts, chunking, embeddings
+  web/           console: routes, sign-in, templates, styles
+tests/           163 tests
+```
+
+## Tests
+
+```bash
+make test                                   # everything that needs no database
+AGRISIM_TEST_DATABASE_URL=postgresql://agrisim:agrisim@localhost:54320/agrisim make test
+make lint
+```
+
+The PostgreSQL tests work in a schema of their own and drop it afterwards.
+
+## What this is not
+
+- Not a real bank integration. The bus, the systems behind it, the customers and the policy documents are made up for the simulation.
+- Not a credit model. The scorecard is a plain points table chosen to make the lanes easy to see.
+- Not legal or regulatory advice. The controls follow the shape of Indian digital-lending practice (consent, Key Fact Statement, cooling-off, human review), simplified.
+- The default embedder is a hashing embedder, so policy search needs no model and no key. `AGRISIM_EMBEDDINGS` swaps in a real one.
+
+## Credits
+
+[htmx](https://htmx.org) (0BSD) and the [Anek Latin](https://github.com/EkType/Anek)
+typeface by Ek Type (SIL Open Font License) are vendored under
+`src/agrisim/web/static`, with their licences beside them.

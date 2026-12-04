@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Desk | Crop Loan Desk{% endblock %}
+{% block content %}
+<h1>Applications</h1>
+
+{% if bus_down %}
+<p class="tile rose notice" role="alert">The service bus is not answering, so new applications cannot be started. Cases already here are safe, and this page will work again when the bus is back.</p>
+{% else %}
+<section class="start" aria-labelledby="start-h">
+  <div class="start-head">
+    <h2 id="start-h">Start an application</h2>
+    <p>Nine scripted applicants, each built to show one path through the journey. To play the applicant yourself, and be asked for missing papers, <a href="/apply">apply by chat</a>.</p>
+  </div>
+  {% if problem and not form.customer_id %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
+  <form method="post" action="/cases" class="chips">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    {% for c in scripted %}
+    <button class="chip" type="submit" name="persona" value="{{ c.persona }}">
+      <span class="chip-name">{{ c.name }}</span>
+      <span class="chip-note">{{ c.note }}</span>
+    </button>
+    {% endfor %}
+  </form>
+  <div class="start-more">
+    <form method="post" action="/cases/batch">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button class="btn" type="submit">Send all nine</button>
+    </form>
+    <details class="own"{% if problem %} open{% endif %}>
+      <summary>Write your own application</summary>
+      {% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
+      <form method="post" action="/cases" class="own-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <div class="field">
+          <label for="customer_id">Customer</label>
+          <select id="customer_id" name="customer_id" required
+                  hx-get="/partials/application" hx-target="#app-fields" hx-swap="outerHTML" hx-trigger="change">
+            <option value="">Choose a customer</option>
+            <optgroup label="Scripted applicants">
+              {% for c in scripted %}<option value="{{ c.customer_id }}"{% if form.customer_id == c.customer_id %} selected{% endif %}>{{ c.name }}, {{ c.district }}</option>{% endfor %}
+            </optgroup>
+            <optgroup label="Other customers">
+              {% for c in others %}<option value="{{ c.customer_id }}"{% if form.customer_id == c.customer_id %} selected{% endif %}>{{ c.name }}, {{ c.district }}</option>{% endfor %}
+            </optgroup>
+          </select>
+        </div>
+        {% include "_application_fields.html" %}
+        <label class="check"><input type="checkbox" name="consent" value="1" checked> The applicant has agreed to the KYC, bureau, land and crop data pulls</label>
+        <label class="check"><input type="checkbox" name="accepts_offer" value="1" checked> The applicant will accept the offer</label>
+        <button class="btn" type="submit">Send application</button>
+      </form>
+    </details>
+  </div>
+</section>
+{% endif %}
+
+{% include "_board.html" %}
+{% endblock %}

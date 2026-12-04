@@ -1,0 +1,470 @@
+{
+  "_id": "crop-loan:1",
+  "product": "crop-loan",
+  "version": 1,
+  "status": "active",
+  "title": "Digital crop loan: simulated credit policy",
+  "approved_by": "Credit policy committee (simulated)",
+  "effective_from": "2026-12-01",
+  "params": {
+    "collateral_free_cap": 200000,
+    "household_component": 0.1,
+    "maintenance_component": 0.2,
+    "limit_rounding": 1000,
+    "green_score": 65,
+    "decline_score": 40,
+    "name_match_min": 0.8,
+    "name_match_hard_min": 0.5,
+    "kyc_update_years": {
+      "high": 2,
+      "medium": 8,
+      "low": 10
+    },
+    "processing_fee_pct": 0.5,
+    "cooling_off_days": 3,
+    "due_dates": {
+      "rabi": "06-30",
+      "kharif": "01-31"
+    },
+    "annual_tenor_months": 12
+  },
+  "scorecard": [
+    {
+      "id": "bureau_score",
+      "label": "Bureau score",
+      "fact": "bureau_score",
+      "max": 25,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 8,
+          "reason": "THIN_FILE",
+          "text": "No credit bureau history"
+        },
+        {
+          "op": "gte",
+          "value": 750,
+          "points": 25
+        },
+        {
+          "op": "gte",
+          "value": 700,
+          "points": 18
+        },
+        {
+          "op": "gte",
+          "value": 650,
+          "points": 10
+        },
+        {
+          "points": 0,
+          "reason": "LOW_BUREAU_SCORE",
+          "text": "Bureau score is below 650"
+        }
+      ]
+    },
+    {
+      "id": "bureau_conduct",
+      "label": "Repayment record at other lenders",
+      "fact": "bureau_max_dpd_24m",
+      "max": 15,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 8
+        },
+        {
+          "op": "lte",
+          "value": 0,
+          "points": 15
+        },
+        {
+          "op": "lte",
+          "value": 30,
+          "points": 8,
+          "reason": "PAST_DELAYS",
+          "text": "Payments up to 30 days late in the last two years"
+        },
+        {
+          "points": 0,
+          "reason": "PAST_DELINQUENCY",
+          "text": "Payments more than 30 days late in the last two years"
+        }
+      ]
+    },
+    {
+      "id": "vintage",
+      "label": "Relationship with the bank",
+      "fact": "vintage_months",
+      "max": 15,
+      "bins": [
+        {
+          "op": "gte",
+          "value": 60,
+          "points": 15
+        },
+        {
+          "op": "gte",
+          "value": 24,
+          "points": 10
+        },
+        {
+          "op": "gte",
+          "value": 12,
+          "points": 5
+        },
+        {
+          "points": 0,
+          "reason": "SHORT_RELATIONSHIP",
+          "text": "Customer for less than a year"
+        }
+      ]
+    },
+    {
+      "id": "regularity",
+      "label": "Regular account credits",
+      "fact": "months_with_credits",
+      "max": 15,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 0
+        },
+        {
+          "op": "gte",
+          "value": 10,
+          "points": 15
+        },
+        {
+          "op": "gte",
+          "value": 6,
+          "points": 8
+        },
+        {
+          "points": 2,
+          "reason": "IRREGULAR_INFLOWS",
+          "text": "Credits in fewer than six of the last twelve months"
+        }
+      ]
+    },
+    {
+      "id": "inflow_cover",
+      "label": "Yearly inflows against the loan",
+      "fact": "inflow_cover",
+      "max": 15,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 0
+        },
+        {
+          "op": "gte",
+          "value": 2,
+          "points": 15
+        },
+        {
+          "op": "gte",
+          "value": 1,
+          "points": 8
+        },
+        {
+          "points": 0,
+          "reason": "LOW_INFLOW_COVER",
+          "text": "Yearly account inflows are smaller than the loan"
+        }
+      ]
+    },
+    {
+      "id": "bank_conduct",
+      "label": "Conduct of loans with the bank",
+      "fact": "bank_max_dpd_12m",
+      "max": 10,
+      "bins": [
+        {
+          "op": "missing",
+          "points": 4
+        },
+        {
+          "op": "lte",
+          "value": 0,
+          "points": 10
+        },
+        {
+          "op": "lte",
+          "value": 30,
+          "points": 4,
+          "reason": "BANK_LOAN_DELAYS",
+          "text": "Late payments on a loan with the bank"
+        },
+        {
+          "points": 0
+        }
+      ]
+    },
+    {
+      "id": "land",
+      "label": "Land verified and free of charges",
+      "fact": "land_clear",
+      "max": 5,
+      "bins": [
+        {
+          "op": "eq",
+          "value": true,
+          "points": 5
+        },
+        {
+          "points": 0
+        }
+      ]
+    }
+  ],
+  "hard_stops": [
+    {
+      "id": "WATCHLIST_HIT",
+      "policy_ref": "CP-3.1",
+      "text": "Applicant matches a sanctions or negative-list entry",
+      "customer_text": "We could not complete the checks this application needs",
+      "when": {
+        "fact": "watchlist_hit",
+        "op": "eq",
+        "value": true
+      }
+    },
+    {
+      "id": "BUREAU_WRITE_OFF",
+      "policy_ref": "CP-3.2",
+      "text": "A loan was written off at another lender in the last 24 months",
+      "when": {
+        "fact": "bureau_written_off_24m",
+        "op": "eq",
+        "value": true
+      }
+    },
+    {
+      "id": "BANK_LOAN_NPA",
+      "policy_ref": "CP-3.3",
+      "text": "An existing loan with the bank is more than 90 days overdue",
+      "when": {
+        "fact": "bank_max_dpd_12m",
+        "op": "gt",
+        "value": 90
+      }
+    },
+    {
+      "id": "KYC_NAME_MISMATCH",
+      "policy_ref": "CP-3.4",
+      "text": "Name on the central KYC record does not match the bank's record",
+      "when": {
+        "all": [
+          {
+            "fact": "ckyc_found",
+            "op": "eq",
+            "value": true
+          },
+          {
+            "fact": "kyc_name_match",
+            "op": "lt",
+            "param": "name_match_hard_min"
+          }
+        ]
+      }
+    },
+    {
+      "id": "SCORE_BELOW_CUTOFF",
+      "policy_ref": "CP-5.3",
+      "text": "Credit score is below the cut-off",
+      "when": {
+        "all": [
+          {
+            "fact": "data_gap_count",
+            "op": "eq",
+            "value": 0
+          },
+          {
+            "fact": "score",
+            "op": "lt",
+            "param": "decline_score"
+          }
+        ]
+      }
+    }
+  ],
+  "referrals": [
+    {
+      "id": "DATA_GAP",
+      "policy_ref": "CP-6.1",
+      "text": "A data source was unavailable or held no record, so the file is incomplete",
+      "when": {
+        "fact": "data_gap_count",
+        "op": "gt",
+        "value": 0
+      }
+    },
+    {
+      "id": "CKYC_NOT_FOUND",
+      "policy_ref": "CP-2.5",
+      "text": "The central KYC registry holds no record for the applicant",
+      "ask_for": "kyc_proof",
+      "when": {
+        "fact": "ckyc_found",
+        "op": "eq",
+        "value": false
+      }
+    },
+    {
+      "id": "KYC_UPDATE_DUE",
+      "policy_ref": "CP-2.3",
+      "text": "Periodic KYC update is overdue",
+      "when": {
+        "fact": "kyc_update_due",
+        "op": "eq",
+        "value": true
+      },
+      "ask_for": "kyc_proof"
+    },
+    {
+      "id": "HIGH_RISK_CUSTOMER",
+      "policy_ref": "CP-2.4",
+      "text": "Customer is rated high risk for KYC",
+      "when": {
+        "fact": "kyc_risk",
+        "op": "eq",
+        "value": "high"
+      }
+    },
+    {
+      "id": "NO_FARMER_ID",
+      "policy_ref": "CP-4.4",
+      "text": "No farmer ID is linked, so land and crop cannot be verified digitally",
+      "when": {
+        "fact": "has_farmer_id",
+        "op": "eq",
+        "value": false
+      },
+      "ask_for": "land_record"
+    },
+    {
+      "id": "LAND_NAME_MISMATCH",
+      "policy_ref": "CP-4.2",
+      "text": "Land is recorded in a different name from the applicant",
+      "when": {
+        "all": [
+          {
+            "fact": "land_found",
+            "op": "eq",
+            "value": true
+          },
+          {
+            "fact": "land_name_match",
+            "op": "lt",
+            "param": "name_match_min"
+          }
+        ]
+      },
+      "ask_for": "cultivation_right"
+    },
+    {
+      "id": "LAND_ENCUMBERED",
+      "policy_ref": "CP-4.3",
+      "text": "A charge is already recorded on the land",
+      "when": {
+        "fact": "land_encumbered",
+        "op": "eq",
+        "value": true
+      }
+    },
+    {
+      "id": "CROP_NOT_VERIFIED",
+      "policy_ref": "CP-4.5",
+      "text": "The crop-sown registry does not show this crop for the season",
+      "when": {
+        "all": [
+          {
+            "fact": "land_found",
+            "op": "eq",
+            "value": true
+          },
+          {
+            "fact": "verified_acres",
+            "op": "lte",
+            "value": 0
+          }
+        ]
+      },
+      "ask_for": "crop_proof"
+    },
+    {
+      "id": "ABOVE_COLLATERAL_FREE_CAP",
+      "policy_ref": "CP-5.2",
+      "text": "Request is above the collateral-free limit and needs security",
+      "when": {
+        "fact": "requested_amount",
+        "op": "gt",
+        "param": "collateral_free_cap"
+      }
+    },
+    {
+      "id": "SCORE_GREY_ZONE",
+      "policy_ref": "CP-5.3",
+      "text": "Credit score is in the review band",
+      "when": {
+        "all": [
+          {
+            "fact": "score",
+            "op": "gte",
+            "param": "decline_score"
+          },
+          {
+            "fact": "score",
+            "op": "lt",
+            "param": "green_score"
+          }
+        ]
+      }
+    }
+  ],
+  "pricing": [
+    {
+      "when": {
+        "fact": "score",
+        "op": "gte",
+        "value": 80
+      },
+      "annual_rate_pct": 8.5
+    },
+    {
+      "when": {
+        "fact": "score",
+        "op": "gte",
+        "value": 65
+      },
+      "annual_rate_pct": 9.0
+    },
+    {
+      "annual_rate_pct": 9.5
+    }
+  ],
+  "documents": {
+    "kyc_proof": {
+      "label": "Identity and address proof",
+      "hint": "A current officially valid document, such as a voter ID, passport or driving licence."
+    },
+    "land_record": {
+      "label": "Land record extract",
+      "hint": "The record of rights for the land you farm, such as a 7/12 extract, khatauni or jamabandi."
+    },
+    "cultivation_right": {
+      "label": "Proof of your right to farm the land",
+      "hint": "A mutation entry, succession certificate or registered lease that links you to the recorded owner."
+    },
+    "crop_proof": {
+      "label": "Proof of the crop sown",
+      "hint": "A sowing certificate from the village revenue officer, or the latest crop survey entry."
+    }
+  },
+  "gap_documents": {
+    "land records": "land_record",
+    "crop registry": "crop_proof",
+    "central KYC record": "kyc_proof"
+  }
+}

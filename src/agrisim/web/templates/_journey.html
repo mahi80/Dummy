@@ -1,0 +1,60 @@
+{# The journey line. Main stations sit on the top track; the underwriter sits on a
+   siding below it, used only by cases that need a person. #}
+{% macro journey(stations) %}
+{% set xs = {"consent": 70, "kyc": 242, "data": 414, "decision": 586, "offer": 758, "paid": 930} %}
+{% set by = {} %}
+{% for s in stations %}{% set _ = by.update({s.key: s}) %}{% endfor %}
+{% set travelled = ["done", "current", "waiting", "stopped"] %}
+{% set siding = by.review.state != "unused" %}
+<div class="journey">
+  <svg class="journey-map" viewBox="0 0 1000 176" role="img" aria-hidden="true" focusable="false">
+    {# track: thin where the case has not been, thick where it has #}
+    <line class="rail" x1="70" y1="66" x2="930" y2="66"/>
+    <path class="rail{% if not siding %} faint{% endif %}" d="M586,66 L630,122 L714,122 L758,66"/>
+    {% set order = ["consent", "kyc", "data", "decision"] %}
+    {% for i in range(3) %}
+      {% if by[order[i + 1]].state in travelled %}
+      <line class="rail run" x1="{{ xs[order[i]] }}" y1="66" x2="{{ xs[order[i + 1]] }}" y2="66"/>
+      {% endif %}
+    {% endfor %}
+    {% if siding %}
+      {% if by.review.state in travelled %}<path class="rail run" d="M586,66 L630,122 L672,122"/>{% endif %}
+      {% if by.offer.state in travelled %}<path class="rail run" d="M672,122 L714,122 L758,66"/>{% endif %}
+    {% elif by.offer.state in travelled %}
+      <line class="rail run" x1="586" y1="66" x2="758" y2="66"/>
+    {% endif %}
+    {% if by.paid.state in travelled %}<line class="rail run" x1="758" y1="66" x2="930" y2="66"/>{% endif %}
+
+    {% for s in stations if s.state != "unused" or s.key == "review" %}
+      {% set x = 672 if s.siding else xs[s.key] %}
+      {% set y = 122 if s.siding else 66 %}
+      <g class="station is-{{ s.state }}{% if s.key == "paid" %} is-last{% endif %}">
+        {% if s.state == "current" %}<circle class="pulse" cx="{{ x }}" cy="{{ y }}" r="15"/>{% endif %}
+        <circle class="disc" cx="{{ x }}" cy="{{ y }}" r="{{ 9 if s.state == "unused" else 15 }}"/>
+        {% if s.state == "done" %}
+          <path class="glyph" d="M{{ x - 6 }},{{ y }} l4.5,4.5 l8,-9"/>
+        {% elif s.state == "stopped" %}
+          <path class="glyph" d="M{{ x - 5 }},{{ y - 5 }} l10,10 M{{ x + 5 }},{{ y - 5 }} l-10,10"/>
+        {% elif s.state == "waiting" %}
+          <circle class="dot" cx="{{ x }}" cy="{{ y }}" r="4"/>
+        {% endif %}
+        <text class="st-name" x="{{ x }}" y="{{ 152 if s.siding else 22 }}">{{ s.name }}</text>
+        <text class="st-note" x="{{ x }}" y="{{ 169 if s.siding else 40 }}">{{ s.note if s.state != "unused" else "Not needed" }}</text>
+      </g>
+    {% endfor %}
+  </svg>
+  <ol class="stops">
+    {% for s in stations if s.state != "unused" %}
+    <li class="stop is-{{ s.state }}{% if s.siding %} on-siding{% endif %}">
+      <span class="stop-name">{{ s.name }}</span>
+      <span class="stop-note">{% if s.state == "done" %}Done{% elif s.state == "current" %}Working on it{% elif s.state == "waiting" %}Waiting for an underwriter{% elif s.state == "stopped" %}Stopped here{% else %}Not reached{% endif %}{% if s.note and s.state != "waiting" %}: {{ s.note }}{% endif %}</span>
+    </li>
+    {% endfor %}
+  </ol>
+</div>
+{% endmacro %}
+
+{# The same journey as a row of dots, for a card on the desk. #}
+{% macro mini(stations) %}
+<span class="mini" aria-hidden="true">{% for s in stations if s.state != "unused" %}<span class="mini-dot is-{{ s.state }}{% if s.siding %} on-siding{% endif %}"></span>{% endfor %}</span>
+{% endmacro %}

@@ -1,0 +1,86 @@
+"""Core banking: customers, savings accounts, existing loans, disbursals."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+
+from agrisim.sot.errors import SotError
+from agrisim.world.generator import months_before
+from agrisim.world.model import Customer, Txn, World
+
+
+class CoreBanking:
+    def __init__(self, world: World) -> None:
+        self.world = world
+
+    def _customer(self, customer_id: str) -> Customer:
+        try:
+            return self.world.customers[customer_id]
+        except KeyError:
+            raise SotError("CBS-404", f"customer {customer_id} not found", 404) from None
+
+    def get_customer(self, customer_id: str) -> dict:
+        c = self._customer(customer_id)
+        return {
+            "customer_id": c.customer_id,
+            "name": c.name,
+            "dob": c.dob,
+            "mobile": c.mobile,
+            "pan": c.pan,
+            "address": {"village": c.village, "district": c.district, "state": c.state},
+            "customer_since": c.customer_since,
+            "kyc": {"status": c.kyc_status, "last_updated": c.kyc_last_updated, "risk": c.kyc_risk},
+            "farmer_id": c.farmer_id,
+            "account_no": c.account_no,
+        }
+
+    def account_summary(self, customer_id: str, months: int = 12) -> dict:
+        c = self._customer(customer_id)
+        today = self.world.business_date
+        start = months_before(today, months).isoformat()
+        window = [t for t in c.transactions if start <= t.date < today.isoformat()]
+        credits = [t for t in window if t.kind == "credit"]
+        total_credits = sum(t.amount for t in credits)
+        return {
+            "account_no": c.account_no,
+            "from": start,
+            "to": today.isoformat(),
+            "months": months,
+            "total_credits": total_credits,
+            "total_debits": sum(t.amount for t in window if t.kind == "debit"),
+            "credit_count": len(credits),
+            "months_with_credits": len({t.date[:7] for t in credits}),
+            "average_monthly_credit": round(total_credits / months, 2),
+            "largest_credit": max((t.amount for t in credits), default=0.0),
+        }
+
+    def loans(self, customer_id: str) -> dict:
+        c = self._customer(customer_id)
+        return {"customer_id": c.customer_id, "loans": [asdict(loan) for loan in c.loans]}
+
+    def disburse(self, customer_id: str, account_no: str, loan_id: str, amount: float) -> dict:
+        c = self._customer(customer_id)
+        # Digital lending rule: the money goes to the borrower's own account, nowhere else.
+        if account_no != c.account_no:
+            raise SotError("CBS-422", "account does not belong to the borrower", 422)
+        loan = self.world.booked_loans.get(loan_id)
+        if loan is None or loan["customer_id"] != customer_id:
+            raise SotError("CBS-404", f"no booked loan {loan_id} for this customer", 404)
+        if round(float(amount), 2) != round(float(loan["amount"]), 2):
+            raise SotError("CBS-422", "amount differs from the booked loan", 422)
+        if loan_id in self.world.disbursals:  # idempotent on the loan ID
+            return self.world.disbursals[loan_id] | {"duplicate": True}
+
+        value_date = self.world.business_date.isoformat()
+        c.transactions.append(Txn(value_date, float(amount), "credit", f"LOAN DISBURSAL {loan_id}"))
+        record = {
+            "reference": f"DSB-{len(self.world.disbursals) + 1:06d}",
+            "loan_id": loan_id,
+            "customer_id": customer_id,
+            "account_no": account_no,
+            "amount": float(amount),
+            "value_date": value_date,
+        }
+        self.world.disbursals[loan_id] = record
+        loan["status"] = "disbursed"
+        return record | {"duplicate": False}

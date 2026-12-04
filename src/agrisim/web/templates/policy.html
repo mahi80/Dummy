@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Policy | Crop Loan Desk{% endblock %}
+{% block content %}
+<h1>Policy</h1>
+<p class="lead">Search the bank's credit policy by meaning. Each decision reason is matched to the clause behind it the same way.</p>
+
+<form class="search" action="/policy" method="get" role="search">
+  <label for="q">What do you want to know?</label>
+  <div class="search-row">
+    <input id="q" name="q" type="search" value="{{ q }}" placeholder="When does a loan need security?" autocomplete="off"
+           hx-get="/policy/search" hx-target="#hits" hx-swap="outerHTML" hx-trigger="input changed delay:350ms, search">
+    <button class="btn" type="submit">Search</button>
+  </div>
+</form>
+{% include "_policy_hits.html" %}
+
+<section>
+  <h2>The library</h2>
+  <ul class="docs">
+    {% for doc in library %}
+    <li>
+      <a href="/documents/{{ doc.doc_id }}" target="_blank" rel="noopener">{{ doc.title }}</a>
+      <span class="hint">PDF, {{ doc.pages }} page{{ "s" if doc.pages != 1 }}, {{ (doc.bytes / 1024) | round(1) }} KB</span>
+      <span class="hash" title="SHA-256 of the stored file">{{ doc.sha256[:16] }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="hint">{{ passages }} passages are indexed in the {{ "PostgreSQL vector index (pgvector)" if backend == "postgresql" else "in-memory index" }}, embedded with {{ embedder }}. The PDFs themselves are files on disk. These policies are written for the simulation; they are not a real bank's policy.</p>
+</section>
+{% endblock %}
