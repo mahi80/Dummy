@@ -13,6 +13,7 @@ import re
 from datetime import date
 from typing import Any
 
+from agrisim.guard.pii import Vault, vault_for
 from agrisim.money import inr
 
 
@@ -202,6 +203,7 @@ class MemoDrafter:
     def __init__(self, model: Any | None = None) -> None:
         """`model` is an optional LangChain chat model."""
         self._model = model
+        self.last_masked: Vault | None = None  # the last call's vault, for the audit
 
     @classmethod
     def from_spec(cls, spec: str | None) -> MemoDrafter:
@@ -215,14 +217,19 @@ class MemoDrafter:
     def has_model(self) -> bool:
         return self._model is not None
 
-    async def read_document(self, label: str, fields: dict[str, tuple[str, ...]], text: str
-                            ) -> dict[str, Any] | None:  # fmt: skip
+    async def read_document(self, label: str, fields: dict[str, tuple[str, ...]], text: str,
+                            known: dict | None = None) -> dict[str, Any] | None:  # fmt: skip
         """Ask the model for a document's fields. None when there is no model or it fails.
 
-        The caller keeps only values that appear in the document's own text.
+        The document's text goes to the model with personal data masked, and the
+        values it returns are unmasked. The caller keeps only values that appear in
+        the document's own text.
         """
         if self._model is None:
             return None
+        vault = vault_for(known)
+        text = vault.mask(text)
+        self.last_masked = vault
         wanted = "\n".join(f"- {key}: printed as {' or '.join(labels)}"
                            for key, labels in fields.items())  # fmt: skip
         prompt = (
@@ -242,18 +249,23 @@ class MemoDrafter:
             value = json.loads(found.group())
         except ValueError:
             return {}
-        return value if isinstance(value, dict) else {}
+        return vault.unmask(value) if isinstance(value, dict) else {}
 
     async def draft(self, state: dict[str, Any], today: date) -> str:
         memo = template_memo(state, today)
         if self._model is None:
             return memo
+        app = state.get("application") or {}
+        vault = vault_for({**app, **(state.get("customer") or {})})
+        masked = vault.mask(memo)
+        self.last_masked = vault
         try:
-            reply = await self._model.ainvoke(_PROMPT + memo)
+            reply = await self._model.ainvoke(_PROMPT + masked)
             narrative = reply.text if isinstance(reply.text, str) else reply.text()
         except Exception as exc:  # the memo must not depend on a model being up
             return memo + f"\n\n## Assessment\n\nNo narrative: the language model failed ({exc})."
-        invented = unsupported_numbers(narrative, memo)
+        invented = unsupported_numbers(narrative, masked)
+        narrative = vault.unmask(narrative)
         if invented:
             note = "Narrative discarded: it stated figures that are not in the facts ({}).".format(
                 ", ".join(sorted(invented))
@@ -261,7 +273,7 @@ class MemoDrafter:
             return memo + f"\n\n## Assessment\n\n{note}"
         return memo + "\n\n## Assessment (drafted by a language model)\n\n" + narrative.strip()
 
-    async def answer(self, question: str, clauses: str) -> str | None:
+    async def answer(self, question: str, clauses: str, known: dict | None = None) -> str | None:
         """Answer an applicant's question from policy clauses, or None to fall back.
 
         Returns None when no model is configured, the model fails, or its answer
@@ -269,15 +281,19 @@ class MemoDrafter:
         """
         if self._model is None:
             return None
+        vault = vault_for(known)
+        self.last_masked = vault
         prompt = (
             "You are a bank's assistant talking to a farmer who has applied for a crop loan. "
             "Answer the question in at most three plain sentences, using only the policy "
             "text below. If the text does not answer it, say you do not know.\n\n"
-            f"Policy text:\n{clauses}\n\nQuestion: {question}"
+            f"Policy text:\n{clauses}\n\nQuestion: {vault.mask(question)}"
         )
         try:
             reply = await self._model.ainvoke(prompt)
             text = reply.text if isinstance(reply.text, str) else reply.text()
         except Exception:
             return None
-        return None if unsupported_numbers(text, clauses + " " + question) else text.strip()
+        if unsupported_numbers(text, clauses + " " + vault.mask(question)):
+            return None
+        return vault.unmask(text.strip())

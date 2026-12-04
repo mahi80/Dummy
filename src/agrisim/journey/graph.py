@@ -37,6 +37,7 @@ from agrisim.documents import kinds
 from agrisim.documents.embeddings import Embedder
 from agrisim.documents.ingest import pdf_pages, search_policy
 from agrisim.errors import is_outage
+from agrisim.guard.pii import summary as pii_summary
 from agrisim.journey import paperwork
 from agrisim.journey.gateway import ToolError, ToolGateway
 from agrisim.journey.memo import MemoDrafter
@@ -415,7 +416,12 @@ def build_graph(deps: Deps, checkpointer: Any):
             extracted = None
             if text and deps.memo.has_model:
                 spec = kinds.KINDS[kind]
-                extracted = await deps.memo.read_document(spec.label, spec.fields, text)
+                extracted = await deps.memo.read_document(spec.label, spec.fields, text,
+                                                          known=app)  # fmt: skip
+                if deps.memo.last_masked is not None:
+                    await note(case_id, f"{spec.label} sent to the language model with personal "
+                               "data masked", "llm.masked", purpose="read_document",
+                               masked=pii_summary(deps.memo.last_masked))  # fmt: skip
             result = kinds.check(kind, text, app, tolerance, extracted) | {"doc_id": doc_id}
             checks.append(result)
             by_kind[kind] = result
@@ -554,6 +560,10 @@ def build_graph(deps: Deps, checkpointer: Any):
     async def draft_memo(state: CaseState) -> dict:
         case_id = state["case_id"]
         memo = await deps.memo.draft(state, today)
+        if deps.memo.has_model and deps.memo.last_masked is not None:
+            await note(case_id, "Fact sheet sent to the language model with personal data masked",
+                       "llm.masked", purpose="credit_memo",
+                       masked=pii_summary(deps.memo.last_masked))  # fmt: skip
         doc = await save_pdf(case_id, "credit_memo", {**state, "memo": memo}, essential=False)
         codes = [r["code"] for r in state["decision"]["reasons"] if r["kind"] != "info"]
         await note(case_id, "Waiting for an underwriter", "review.requested", reasons=codes)

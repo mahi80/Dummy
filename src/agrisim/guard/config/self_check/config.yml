@@ -1,0 +1,9 @@
+# NeMo Guardrails: model-checked input and output rails. The model itself is passed in
+# by agrisim.guard.rails.Guard (the AGRISIM_LLM model). Messages reach it masked.
+rails:
+  input:
+    flows:
+      - self check input
+  output:
+    flows:
+      - self check output

@@ -318,7 +318,8 @@ class Intake:
 
         # Not an answer to the question as asked. A model may still find answers in it.
         if self.model is not None and len(text) > 3:
-            found = await self.model.extract(self.extractable(draft), text, history or [])
+            found = await self.model.extract(self.extractable(draft), text, history or [],
+                                             known=draft.get("answers"))  # fmt: skip
             applied = []
             for key, raw in (found or {}).items():
                 target = next((f for f in self.fields(draft) if f.key == key), None)

@@ -85,6 +85,53 @@ limit, the price, the repayment schedule, the document checks, the Key Fact
 Statement, the sanction letter and the audit records. These come from rules and
 code, so the same facts always give the same result.
 
+## 3a. Guardrails on what users send and what a model says
+
+Built on **NVIDIA NeMo Guardrails** (`src/agrisim/guard/`). Every line an applicant
+types in the chat, asks as a question, or says to Saathi passes the rails before
+the journey, the database or a model sees it.
+
+| Rail | Runs | Blocks | Needs a model | Config |
+|---|---|---|---|---|
+| Input, regex (`regex check input`) | Every message, always | Prompt injection and jailbreaks ("ignore previous instructions", "act as", "show your system prompt", `[INST]`), SQL injection (`' OR 1=1`, `; DROP TABLE`, `UNION SELECT`), code and template injection (`<script>`, `{{ }}`, `os.system`), requests for other people's data, and plainly off-topic requests (jokes, poems, songs, cricket, films, writing code), in English and Hindi | No | `guard/config/patterns.yml` |
+| Input, self-check (`self check input`) | With `AGRISIM_LLM`, on text that was not a valid answer to the question asked | Anything not about the applicant's loan, farm or business, or the bank's lending | Yes; it sees the message masked | `guard/config/self_check/` |
+| Output, self-check (`self check output`) | With `AGRISIM_LLM`, on every model-drafted policy answer | Off-topic, unsafe or promising replies; internal rules; others' data | Yes; masked | `guard/config/self_check/` |
+
+A blocked message gets a short refusal (in Hindi from Saathi) and the question is
+asked again; nothing in it is taken as an answer. Each block is recorded as
+`guard.blocked` on the case, with the category and the rail that fired, and
+Saathi's refusals go into `assistant_log` with intent `blocked_<category>`. If the
+NeMo package is missing, the same patterns run in plain Python, so the rails never
+fail open.
+
+### Personal data: masked before any model call, unmasked after
+
+`guard/pii.py`. Before text goes to a model, a `Vault` swaps each personal value for
+a placeholder and keeps the mapping on the server; the model's reply is unmasked
+with the same vault.
+
+| Masked | How it is found |
+|---|---|
+| Name, father's name, business name | From the application, in any case, including first or last name alone; a name the applicant introduces ("my name is ...", "I am ...", "मेरा नाम ...") |
+| Address, village, district | From the application, and every district the bank serves |
+| Age, gender, date of birth | From the application; "41 years", "age 41", "41 साल"; male/female/पुरुष/महिला; dd/mm/yyyy |
+| PAN, Aadhaar, mobile, email, account number, IFSC, GSTIN, Udyam number | From the application and by pattern |
+
+For example, *"I'm Ramesh Patel from Sehore, PAN BBBPB2222B"* goes to the model as
+*"I'm ⟦NAME-A⟧ from ⟦ADDRESS-A⟧, PAN ⟦PAN-A⟧"*. The model answers
+`{"name": "⟦NAME-A⟧"}`, and the chat receives `Ramesh Patel`. Placeholders hold
+letters only, so the number checks in section 3 still work on masked text.
+
+| Model call | Masked | Recorded |
+|---|---|---|
+| Chat: reading answers from free text, and rewording messages | The message and the recent conversation | `llm.masked` on the case, purpose `chat` |
+| Reading an uploaded document | The document's text | `llm.masked`, purpose `read_document` |
+| Credit memo narrative | The fact sheet | `llm.masked`, purpose `credit_memo` |
+| Policy answers | The question | |
+
+The audit records which kinds of value were masked and how many (`{"NAME": 1, "PAN": 1}`),
+never the values.
+
 ## 4. Audit and traceability
 
 | What is recorded | Where | How it is protected |
@@ -97,6 +144,7 @@ code, so the same facts always give the same result.
 | The policy clause behind every reason | Each reason carries `policy_ref` | The underwriter can open the clause from the case page |
 | The underwriter's decision | `review.submitted`, with their email, the amount and the note | A rejection must carry a note |
 | Every line the Saathi assistant heard and said, with the intent it understood and the action it took | `assistant_log` table, with user, role, page and case | Saathi calls only the same API actions as the buttons; approve, reject, accept and decline need a spoken or typed "हाँ" first |
+| Messages the guardrails blocked, and model calls made with masked data | `guard.blocked`, `guard.output_blocked`, `llm.masked` on the case | Only the category, the rail and the kinds masked are kept, never the masked values |
 | Emails of the Key Fact Statement and sanction letter | `email.sent` / `email.not_sent` on the case, with address and document | A failed email never changes the case |
 | Generated and uploaded PDFs | Flat files, with path and SHA-256 in PostgreSQL | Uploads are marked "not verified" until a person checks them |
 

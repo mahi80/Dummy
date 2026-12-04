@@ -25,6 +25,9 @@ dependencies = [
     # PDF documents kept as flat files
     "fpdf2>=2.9",
     "pypdf>=7.2",
+    # Input and output rails on what users send and what a model says
+    "nemoguardrails>=0.25,<1",
+    "pyyaml>=6",
 ]
 
 [project.optional-dependencies]

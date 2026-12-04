@@ -22,15 +22,18 @@ export function amount(text: string): number | null {
   const tokens = t.split(/\s+/);
   let total = 0;
   let current: number | null = null;
+  let loose: number | null = null; // a number with other words after it: "दो गाय"
   let seen = false;
   for (const tok of tokens) {
     const w = tok.replace(/[^\p{L}\p{M}\p{N}.]/gu, "");
     if (/^\d+(\.\d+)?$/.test(w)) { current = (current ?? 0) + Number(w); seen = true; }
     else if (w in WORDS) { current = (current ?? 0) + WORDS[w]; seen = true; }
     else if (w in SCALE) { total += (current ?? 1) * SCALE[w]; current = null; seen = true; }
+    else if (w && current !== null) { loose = current; current = null; }
   }
   if (!seen) return null;
-  total += current ?? 0;
+  // "दो गाय ... एक लाख" is one lakh: a count of something else is not part of the amount.
+  total += total > 0 ? (current ?? 0) : (current ?? loose ?? 0);
   return total > 0 ? Math.round(total) : null;
 }
 

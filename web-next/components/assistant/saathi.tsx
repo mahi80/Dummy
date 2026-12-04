@@ -377,6 +377,10 @@ export function Saathi({ side }: { side: "applicant" | "underwriter" }) {
         if (has(text, "approve", "अप्रूव", "मंज़ूर", "मंजूर", "स्वीकृत", "पास कर")) {
           if (!kase.waiting) return speak("यह केस अभी फ़ैसले के लिए इंतज़ार में नहीं है।", { intent: "approve" });
           const amt = clearAmount(text) ?? kase.review_default;
+          if (!amt) {
+            // No amount was proposed (a data source was missing): the underwriter names one.
+            return speak(`कितनी राशि मंज़ूर करनी है? ज़्यादा से ज़्यादा ${rupeesSpoken(kase.review_max)}। जैसे, 'मंज़ूर पचास हज़ार' बोलिए।`, { intent: "approve_amount" });
+          }
           confirm.current = {
             intent: "approve",
             ask: `${kase.case.customer_name} का लोन ${rupeesSpoken(amt)} के लिए मंज़ूर करूँ? 'हाँ' या 'नहीं' बोलिए।`,
@@ -428,6 +432,12 @@ export function Saathi({ side }: { side: "applicant" | "underwriter" }) {
           }
           return speak(c.ask, { intent: "confirm" });
         }
+        // The input rail (NeMo Guardrails, on the server) sees every line before Saathi acts.
+        const screened = await post("/api/assistant/screen", { text, path }).catch(() => ({ ok: true }));
+        if (screened && screened.ok === false) {
+          setMood("speaking");
+          return speak(screened.reply, { intent: `blocked_${screened.category}`, action: `guardrails:${screened.rail}` });
+        }
         await (side === "applicant" ? applicant(text) : underwriter(text));
       } catch (e) {
         speak("माफ़ कीजिए, यह नहीं हो पाया। एक बार फिर बोलिए।", { intent: "error", action: e instanceof Error ? e.message.slice(0, 120) : "error" });
@@ -436,7 +446,7 @@ export function Saathi({ side }: { side: "applicant" | "underwriter" }) {
         setMood((m) => (m === "thinking" ? "idle" : m));
       }
     },
-    [side, applicant, underwriter, speak, log],
+    [side, applicant, underwriter, speak, log, path],
   );
   speakRef.current = speak;
   const handleRef = useRef(handle);

@@ -30,6 +30,9 @@ from starlette.middleware.sessions import SessionMiddleware
 from agrisim.config import Settings
 from agrisim.documents import dummy, ensure_policy_library, search_policy
 from agrisim.documents.kinds import KINDS
+from agrisim.guard import Guard
+from agrisim.guard.pii import summary as pii_summary
+from agrisim.guard.pii import vault_for
 from agrisim.intake.flow import AGREE, DONE, GREETING, Intake
 from agrisim.intake.model import IntakeModel
 from agrisim.journey import paperwork
@@ -172,6 +175,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         async with open_platform(settings) as platform:
             app.state.platform = platform
             app.state.intake_model = IntakeModel.from_spec(settings.llm)
+            app.state.guard = Guard.from_spec(settings.llm)
             await _recover_interrupted(platform)
             log.info(
                 "console ready: mode=%s sign-in=%s store=%s",
@@ -715,7 +719,8 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
     async def bot_says(request: Request, case_id: str, text: str, *, phrase: bool = True) -> None:
         model = request.app.state.intake_model
         if phrase and model is not None:
-            text = await model.phrase(text)
+            case = await platform_of(request).store.get_case(case_id) or {}
+            text = await model.phrase(text, known=draft_of(case).get("answers"))
         await platform_of(request).store.audit(
             case_id, "chat.bot", "The assistant said", actor="assistant", detail={"text": text}
         )
@@ -872,7 +877,21 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             drafted = None
         else:
             clauses = "\n".join(hit["content"] for hit in hits)
-            drafted = await platform.drafter.answer(question, clauses)
+            app_ = case.get("application") or {}
+            known = {**(app_.get("applicant") or {}), **((app_.get("draft") or {}).get("answers")
+                                                          or {})}  # fmt: skip
+            drafted = await platform.drafter.answer(question, clauses, known=known)
+            guard: Guard = request.app.state.guard
+            if drafted and guard.has_model:
+                vault = vault_for(known)
+                checked = await guard.check_output(vault.mask(question), vault.mask(drafted))
+                if not checked.ok:  # the policy's own wording is shown instead
+                    await platform.store.audit(
+                        case["case_id"], "guard.output_blocked",
+                        "A drafted answer was blocked by the output rail", actor="guardrails",
+                        detail={"rail": checked.rail, "category": checked.category},
+                    )  # fmt: skip
+                    drafted = None
             best = hits[0]
             wording = best["content"].removeprefix(best["heading"] or "").strip()
             text = drafted or f"The bank's policy says: {wording}"
@@ -882,6 +901,18 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             case["case_id"], "chat.answer", "Answered from the policy library", actor="assistant",
             detail={"text": text, "sources": sources, "by_model": bool(drafted)},
         )  # fmt: skip
+
+    async def refuse(request: Request, case_id: str, text: str, verdict: Any) -> str:
+        """Record a message a rail blocked, and answer it with the refusal."""
+        await platform_of(request).store.audit(
+            case_id, "guard.blocked", f"Message blocked by the guardrails ({verdict.category})",
+            actor="guardrails",
+            detail={"category": verdict.category, "rail": verdict.rail, "engine": verdict.engine,
+                    "text": vault_for().mask(text)[:300]},
+        )  # fmt: skip
+        reply = verdict.refusal("en")
+        await bot_says(request, case_id, reply, phrase=False)
+        return reply
 
     @app.post("/apply/{case_id}/say")
     async def apply_say(request: Request, case_id: str):
@@ -898,10 +929,38 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             intake = await intake_for(request)
             draft = draft_of(case)
             history = await history_of(request, case_id)
+            guard: Guard = request.app.state.guard
             if text not in (DONE, AGREE):
                 await applicant_says(request, case_id, shown)
+                # Rail 1, always: injection, SQL, code, others' data, plainly off topic.
+                verdict = await guard.screen(text)
+                if not verdict.ok:
+                    problem = await refuse(request, case_id, text, verdict)
+                    if intake.next_field(draft) is not None:
+                        await bot_says(request, case_id, intake.question_text(draft))
+                    context = await chat_context(request, case_id, problem=problem)
+                    return await render(request, "_chat_live.html", context)
+            model = request.app.state.intake_model
+            if model is not None:
+                model.last_masked = None
             result = await intake.handle(draft, text, history)
             await save_draft(request, case_id, draft)
+            if model is not None and model.last_masked is not None:
+                await platform_of(request).store.audit(
+                    case_id, "llm.masked", "Message sent to the language model with personal "
+                    "data masked", actor="guardrails",
+                    detail={"purpose": "chat", "masked": pii_summary(model.last_masked)},
+                )  # fmt: skip
+            # Rail 2, with a model: text that was not an answer must be about lending.
+            if (result["question"] or result["problem"]) and text not in (DONE, AGREE):
+                verdict = await guard.on_topic(vault_for(draft.get("answers")).mask(text))
+                if not verdict.ok:
+                    result["question"] = None
+                    result["problem"] = await refuse(request, case_id, text, verdict)
+                    if intake.next_field(draft) is not None:
+                        await bot_says(request, case_id, intake.question_text(draft))
+                    context = await chat_context(request, case_id, problem=result["problem"])
+                    return await render(request, "_chat_live.html", context)
             for line in result["said"]:
                 await bot_says(request, case_id, line, phrase=False)
             if result["question"]:
@@ -1102,7 +1161,15 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
                 case_id, "chat.question", "The applicant asked a question",
                 actor=f"customer:{case['customer_id']}", detail={"text": question},
             )  # fmt: skip
-            await answer_question(request, case, question)
+            guard: Guard = request.app.state.guard
+            verdict = await guard.screen(question)
+            if verdict.ok:
+                known = (case.get("application") or {}).get("applicant")
+                verdict = await guard.on_topic(vault_for(known).mask(question))
+            if verdict.ok:
+                await answer_question(request, case, question)
+            else:
+                await refuse(request, case_id, question, verdict)
         return await render(request, "_chat_live.html", await chat_context(request, case_id))
 
     # --- queue, rules, policy, systems ----------------------------------------------
@@ -1275,6 +1342,21 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             "case_id": case_id if CASE_ID.fullmatch(case_id) else None,
         })  # fmt: skip
         return {"ok": True, "id": row.get("id")}
+
+    @app.post("/api/assistant/screen")
+    async def assistant_screen(request: Request):
+        """The on-screen assistant asks the input rail about a line before acting on it."""
+        auth.require_user(request)
+        await auth.check_csrf(request)
+        form = await request.form()
+        text = re.sub(r"\s+", " ", str(form.get("text") or "")).strip()[:500]
+        verdict = await request.app.state.guard.screen(text) if text else None
+        if verdict is None or verdict.ok:
+            return {"ok": True}
+        # Saathi speaks the refusal and logs it, with the rail, in assistant_log.
+        return {"ok": False, "category": verdict.category, "rail": verdict.rail,
+                "engine": verdict.engine, "reply": verdict.refusal("hi"),
+                "reply_en": verdict.refusal("en")}  # fmt: skip
 
     @app.get("/api/assistant/log")
     async def assistant_log_read(request: Request, mine: int = 0):

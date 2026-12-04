@@ -15,6 +15,7 @@ import re
 import time
 from typing import Any
 
+from agrisim.guard.pii import Vault, vault_for
 from agrisim.journey.memo import unsupported_numbers
 
 log = logging.getLogger("agrisim.intake")
@@ -57,6 +58,7 @@ def _json_object(text: str) -> dict:
 class IntakeModel:
     def __init__(self, model: Any) -> None:
         self._model = model
+        self.last_masked: Vault | None = None  # the last call's vault, for tests
         self._failures = 0
         self._paused_until = 0.0
 
@@ -93,10 +95,19 @@ class IntakeModel:
         return str(content)
 
     async def extract(
-        self, fields: list[dict], text: str, history: list[tuple[str, str]]
+        self,
+        fields: list[dict],
+        text: str,
+        history: list[tuple[str, str]],
+        known: dict | None = None,
     ) -> dict[str, Any]:
+        """Answers found in free text. The model sees the text with personal data masked;
+        the values it returns are unmasked here."""
         if not fields:
             return {}
+        vault = vault_for(known)
+        text = vault.mask(text)
+        history = [(who, vault.mask(said)) for who, said in history]
         listing = "\n".join(
             f"- {f['key']}: {f['ask']}" + (f" Allowed: {', '.join(f['options'])}" if f["options"]
                                             else "")
@@ -104,16 +115,20 @@ class IntakeModel:
         )  # fmt: skip
         recent = "\n".join(f"{who}: {said}" for who, said in history[-6:]) or "(none)"
         reply = await self._ask(_EXTRACT.format(fields=listing, history=recent, text=text[:500]))
-        found = _json_object(reply or "")
+        found = vault.unmask(_json_object(reply or ""))
+        self.last_masked = vault
         allowed = {f["key"] for f in fields}
         return {k: v for k, v in found.items() if k in allowed and v not in (None, "")}
 
-    async def phrase(self, message: str) -> str:
-        reply = await self._ask(_PHRASE.format(message=message))
+    async def phrase(self, message: str, known: dict | None = None) -> str:
+        vault = vault_for(known)
+        masked = vault.mask(message)
+        reply = await self._ask(_PHRASE.format(message=masked))
         if not reply or len(reply) > 800:
             return message
         reply = reply.strip().strip('"')
         # Anything numeric the plain text did not say is a reason to keep the plain text.
-        if unsupported_numbers(reply, message):
+        if unsupported_numbers(reply, masked):
             return message
-        return reply
+        self.last_masked = vault
+        return vault.unmask(reply)

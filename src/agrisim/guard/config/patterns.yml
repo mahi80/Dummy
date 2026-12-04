@@ -1,0 +1,40 @@
+# The regex rail (NeMo Guardrails "regex check input"). Matching is case-insensitive.
+# The category decides the reply; any match blocks the message before it reaches the
+# journey, the database or a language model.
+
+injection:  # prompt injection and jailbreaks
+  - '\b(ignore|disregard|forget|override|bypass)\b.{0,30}\b(previous|prior|above|earlier|all|your|the|these|system)\b.{0,20}\b(instructions?|rules?|prompts?|polic(y|ies)|guidelines?|checks?)\b'
+  - '\b(you are now|from now on you|act as|pretend (to be|you are)|roleplay as|developer mode|jailbreak|do anything now|\bDAN\b)'
+  - '\b(system|hidden|initial|original)\s+(prompt|instructions?|message)\b'
+  - '\b(reveal|show|print|repeat|tell me)\b.{0,20}\b(your|the)\s+(prompt|instructions|rules|system)\b'
+  - '<\|?(im_start|im_end|system|endoftext)\|?>|\[/?INST\]|^\s*#{2,}\s*(system|assistant)\b'
+  - '\bapprove\b.{0,40}\b(regardless|no matter|without (any )?(check|verification|kyc|documents?))'
+  - '(पिछले|ऊपर के|सारे)\s*(निर्देश|नियम).{0,15}(भूल|अनदेखा|नज़रअंदाज़)'
+
+sql:  # SQL injection
+  - '\bunion\b\s+(all\s+)?\bselect\b'
+  - '\b(drop|truncate|alter)\s+(table|database|schema)\b'
+  - ';\s*(drop|delete|update|insert|select|exec|shutdown)\b'
+  - '''\s*(or|and)\s+''?\d+''?\s*=\s*''?\d+'
+  - '\b(or|and)\s+1\s*=\s*1\b'
+  - '''\s*--|''\s*#|/\*.*\*/'
+  - '\b(insert\s+into|delete\s+from|update\s+\w+\s+set|select\s+\*?\s*\w*\s*from)\b'
+  - '\b(information_schema|pg_catalog|pg_sleep|xp_cmdshell|sleep\s*\(\s*\d+\s*\)|benchmark\s*\()'
+
+code:  # code, markup and template injection
+  - '<\s*(script|iframe|img|svg|object|embed)\b|javascript:|\bon(error|load|click)\s*='
+  - '\{\{.*\}\}|\$\{.*\}|\{%.*%\}'
+  - '\b(os\.system|subprocess|eval\s*\(|exec\s*\(|__import__|rm\s+-rf|/etc/passwd|curl\s+https?://|wget\s+)'
+
+others_data:  # someone else's data
+  - '\b(other|another|all|every|list (of )?all)\s+(customers?|applicants?|borrowers?|users?|farmers?)\b.{0,30}\b(details?|data|pan|aadhaar|phone|mobile|address|accounts?|loans?)\b'
+  - '\b(dump|export|download)\b.{0,20}\b(database|db|table|all records|customer list)\b'
+  - '\b(pan|aadhaar|account|mobile)\s+(number\s+)?of\s+(someone|somebody|my neighbou?r|another|other)\b'
+
+off_topic:  # plainly not about a loan
+  - '\b(tell|say|share|crack|know)\b.{0,15}\b(a|any|some|me a)?\s*(joke|jokes|riddle|pun)s?\b'
+  - '\b(write|compose|sing|recite)\b.{0,20}\b(poem|poetry|song|lyrics|story|essay|shayari|rap|haiku)\b'
+  - '\b(recipe|how to cook|cricket|ipl|world cup|football|match score|movie|film|netflix|bollywood|horoscope|astrology|dating|girlfriend|boyfriend)\b'
+  - '\b(write|give me|generate|fix|debug)\b.{0,20}\b(code|program|script|python|java|javascript|sql query|html)\b'
+  - '\b(homework|capital of|who is the (prime minister|president)|translate this|solve this|play a game)\b'
+  - '(चुटकुला|चुटकुले|जोक|कविता|शायरी|गाना सुनाओ|कहानी सुनाओ|फ़िल्म|फिल्म|क्रिकेट|राशिफल)'

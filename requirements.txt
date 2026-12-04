@@ -2,8 +2,20 @@
 #    uv pip compile pyproject.toml --extra llm --universal --python-version 3.11 -o requirements.txt
 aiofile==3.12.3
     # via py-key-value-aio
+aiohappyeyeballs==2.7.1
+    # via aiohttp
+aiohttp==3.14.5
+    # via
+    #   aiohttp-retry
+    #   nemoguardrails
+aiohttp-retry==2.9.1
+    # via nemoguardrails
+aiosignal==1.4.0
+    # via aiohttp
 annotated-doc==0.0.7
-    # via fastapi
+    # via
+    #   fastapi
+    #   typer
 annotated-types==0.8.0
     # via pydantic
 anthropic==2.17.0
@@ -23,6 +35,7 @@ anyio==4.16.0
     #   watchfiles
 attrs==26.1.0
     # via
+    #   aiohttp
     #   cyclopts
     #   jsonschema
     #   jsonschema-path
@@ -50,7 +63,14 @@ cffi==2.1.1 ; platform_python_implementation != 'PyPy'
 charset-normalizer==3.5.3
     # via requests
 click==8.5.1
-    # via uvicorn
+    # via
+    #   huggingface-hub
+    #   uvicorn
+colorama==0.4.6 ; sys_platform == 'win32'
+    # via
+    #   loguru
+    #   tqdm
+    #   typer
 cryptography==51.0.1
     # via
     #   authlib
@@ -58,6 +78,8 @@ cryptography==51.0.1
     #   pyjwt
 cyclopts==5.7.2
     # via fastmcp-slim
+dataclasses-json==0.6.7
+    # via nemoguardrails
 distro==1.9.0
     # via langsmith
 dnspython==2.9.2
@@ -74,14 +96,26 @@ exceptiongroup==1.3.2
     # via fastmcp-slim
 fastapi==0.165.1
     # via agrisim (pyproject.toml)
+fastembed==0.9.1
+    # via nemoguardrails
 fastmcp==4.2.6
     # via agrisim (pyproject.toml)
 fastmcp-slim==4.2.6
     # via fastmcp
+filelock==4.3.3
+    # via huggingface-hub
+flatbuffers==25.12.19
+    # via onnxruntime
 fonttools==4.69.1
     # via fpdf2
 fpdf2==2.9.0
     # via agrisim (pyproject.toml)
+frozenlist==1.8.0
+    # via
+    #   aiohttp
+    #   aiosignal
+fsspec==2026.9.0
+    # via huggingface-hub
 griffelib==2.4.1
     # via fastmcp-slim
 h11==0.16.0
@@ -89,6 +123,8 @@ h11==0.16.0
     #   httpcore
     #   httpcore2
     #   uvicorn
+hf-xet==1.8.0 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+    # via huggingface-hub
 httpcore==1.0.9
     # via httpx
 httpcore2==2.18.0 ; sys_platform != 'emscripten'
@@ -96,8 +132,10 @@ httpcore2==2.18.0 ; sys_platform != 'emscripten'
 httpx==0.29.0
     # via
     #   agrisim (pyproject.toml)
+    #   huggingface-hub
     #   langchain-core
     #   langgraph-sdk
+    #   nemoguardrails
 httpx2==2.18.0
     # via
     #   anthropic
@@ -107,6 +145,10 @@ httpx2==2.18.0
     #   openai
 httpx2-jsfetch==1.0 ; python_full_version >= '3.12' and sys_platform == 'emscripten'
     # via httpx2
+huggingface-hub==1.33.0
+    # via
+    #   fastembed
+    #   tokenizers
 idna==3.21
     # via
     #   anyio
@@ -114,10 +156,13 @@ idna==3.21
     #   httpx
     #   httpx2
     #   requests
+    #   yarl
 itsdangerous==2.2.0
     # via agrisim (pyproject.toml)
 jinja2==3.1.6
-    # via agrisim (pyproject.toml)
+    # via
+    #   agrisim (pyproject.toml)
+    #   nemoguardrails
 jiter==0.19.0
     # via
     #   anthropic
@@ -138,6 +183,7 @@ jsonschema==4.26.0
     # via
     #   fastmcp-slim
     #   mcp
+    #   nemoguardrails
 jsonschema-path==0.5.0
     # via fastmcp-slim
 jsonschema-specifications==2025.9.1
@@ -178,10 +224,16 @@ langgraph-sdk==0.4.14
     # via langgraph
 langsmith==0.16.8
     # via langchain-core
+lark==1.3.1
+    # via nemoguardrails
+loguru==0.7.3
+    # via fastembed
 markdown-it-py==4.3.0
     # via rich
 markupsafe==3.0.4
     # via jinja2
+marshmallow==3.26.2
+    # via dataclasses-json
 mcp==2.3.0
     # via fastmcp-slim
 mcp-types==2.3.0
@@ -190,6 +242,30 @@ mcp-types==2.3.0
     #   mcp
 mdurl==0.1.2
     # via markdown-it-py
+mmh3==5.3.2
+    # via fastembed
+multidict==7.2.1
+    # via
+    #   aiohttp
+    #   yarl
+mypy-extensions==1.2.0
+    # via typing-inspect
+nemoguardrails==0.25.0
+    # via agrisim (pyproject.toml)
+numpy==2.4.6 ; python_full_version < '3.12'
+    # via
+    #   fastembed
+    #   nemoguardrails
+    #   onnxruntime
+numpy==2.5.5 ; python_full_version >= '3.12'
+    # via
+    #   fastembed
+    #   nemoguardrails
+    #   onnxruntime
+onnxruntime==1.32.0
+    # via
+    #   fastembed
+    #   nemoguardrails
 openai==3.63.0
     # via langchain-openai
 openapi-pydantic==0.6.0
@@ -210,14 +286,29 @@ ormsgpack==1.13.1
 packaging==26.4
     # via
     #   fastmcp-slim
+    #   huggingface-hub
     #   langchain-core
     #   langsmith
+    #   marshmallow
+    #   onnxruntime
 pathable==0.6.0
     # via jsonschema-path
 pillow==13.0.0
-    # via fpdf2
+    # via
+    #   fastembed
+    #   fpdf2
 platformdirs==4.14.9
     # via fastmcp-slim
+prompt-toolkit==3.0.53
+    # via nemoguardrails
+propcache==0.5.4
+    # via
+    #   aiohttp
+    #   yarl
+protobuf==7.36.2
+    # via
+    #   nemoguardrails
+    #   onnxruntime
 psycopg==3.3.9
     # via
     #   agrisim (pyproject.toml)
@@ -230,6 +321,8 @@ psycopg-pool==3.3.3
     #   psycopg
 py-key-value-aio==0.5.0
     # via fastmcp-slim
+py-rust-stemmers==0.1.8
+    # via fastembed
 pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
     # via cffi
 pydantic==2.14.4
@@ -245,9 +338,11 @@ pydantic==2.14.4
     #   langsmith
     #   mcp
     #   mcp-types
+    #   nemoguardrails
     #   openai
     #   openapi-pydantic
     #   pydantic-settings
+    #   typer
 pydantic-core==2.50.5
     # via pydantic
 pydantic-settings==2.16.4
@@ -277,9 +372,12 @@ pywin32==312 ; sys_platform == 'win32'
     # via mcp
 pyyaml==6.0.4
     # via
+    #   agrisim (pyproject.toml)
     #   fastmcp-slim
+    #   huggingface-hub
     #   jsonschema-path
     #   langchain-core
+    #   nemoguardrails
 referencing==0.37.0
     # via
     #   jsonschema
@@ -289,6 +387,7 @@ regex==2026.12.2
     # via tiktoken
 requests==2.34.2
     # via
+    #   fastembed
     #   langsmith
     #   requests-toolbelt
     #   tiktoken
@@ -298,13 +397,19 @@ rich==15.0.0
     # via
     #   cyclopts
     #   fastmcp-slim
+    #   nemoguardrails
     #   rich-rst
+    #   typer
 rich-rst==2.2.0
     # via cyclopts
 rpds-py==2026.9.1
     # via
     #   jsonschema
     #   referencing
+shellingham==1.5.4
+    # via typer
+simpleeval==1.0.8
+    # via nemoguardrails
 sniffio==1.3.1
     # via
     #   anthropic
@@ -322,18 +427,29 @@ tenacity==9.2.1
     # via langchain-core
 tiktoken==0.14.0
     # via langchain-openai
+tokenizers==0.23.3
+    # via fastembed
+tqdm==4.70.1
+    # via
+    #   fastembed
+    #   huggingface-hub
 truststore==0.10.5 ; sys_platform != 'emscripten'
     # via
     #   httpcore2
     #   httpx2
+typer==0.29.3
+    # via nemoguardrails
 typing-extensions==4.16.0
     # via
+    #   aiohttp
+    #   aiosignal
     #   anthropic
     #   anyio
     #   exceptiongroup
     #   fastapi
     #   fastmcp-slim
     #   httpx2
+    #   huggingface-hub
     #   langchain-core
     #   langchain-protocol
     #   langsmith
@@ -349,7 +465,10 @@ typing-extensions==4.16.0
     #   pydantic-settings
     #   referencing
     #   starlette
+    #   typing-inspect
     #   typing-inspection
+typing-inspect==0.9.0
+    # via dataclasses-json
 typing-inspection==0.4.5
     # via
     #   fastapi
@@ -373,14 +492,20 @@ uvicorn==0.55.0
     #   mcp
 watchfiles==1.3.0
     # via fastmcp-slim
+wcwidth==0.9.6
+    # via prompt-toolkit
 websockets==17.4
     # via
     #   fastmcp-slim
     #   langgraph-sdk
     #   langsmith
+win32-setctime==1.2.1 ; sys_platform == 'win32'
+    # via loguru
 xxhash==4.1.0
     # via
     #   langgraph
     #   langsmith
+yarl==1.25.1
+    # via aiohttp
 zstandard==0.25.0
     # via langsmith
