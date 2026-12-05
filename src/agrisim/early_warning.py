@@ -30,8 +30,20 @@ CROP_WATCH, CROP_HIGH = 85, 70  # vegetation index, per cent of normal
 DRY_SPELL_DAYS = 21
 
 
-def _signals(case: dict, rain: dict | None, crop: dict | None, bureau: dict | None) -> list[dict]:
+def _signals(case: dict, rain: dict | None, crop: dict | None, bureau: dict | None,
+             own_loans: list[dict] | None = None) -> list[dict]:  # fmt: skip
     out = []
+    for loan in own_loans or []:
+        if loan["status"] == "npa" or loan["max_dpd_12m"] > 30:
+            out.append({
+                "kind": "bank_loans",
+                "severity": "high" if loan["status"] == "npa" else "watch",
+                "text": f"Another loan with this bank ({loan['loan_id']}) is "
+                        + ("non-performing" if loan["status"] == "npa"
+                           else f"{loan['max_dpd_12m']} days late"),
+                "action": "Speak to the branch that holds that loan before the first instalment",
+            })  # fmt: skip
+            break
     agri = (case.get("product") or "crop-loan") in AGRICULTURE
     if rain:
         pct, dry = rain["percent_of_normal"], rain["longest_dry_spell_days"]
@@ -76,10 +88,10 @@ async def _get(sim: Any, path: str, case_id: str, consent_id: str | None = None)
         return None  # no data for this one (unknown district, no mapped land...)
 
 
-async def _check(sim: Any, case: dict) -> dict:
+async def _check(sim: Any, case: dict, trail: list[dict]) -> dict:
     case_id = case["case_id"]
     consent_id = f"CNS-{case_id.removeprefix('CASE-')}"
-    customer = None
+    customer = own = None
     if case.get("customer_id"):
         customer = await _get(sim, f"/cbs/v1/customers/{case['customer_id']}", case_id)
     district = case.get("district") or ((customer or {}).get("address") or {}).get("district")
@@ -93,7 +105,17 @@ async def _check(sim: Any, case: dict) -> dict:
             crop = await _get(sim, f"/agri/v1/crop-health/{customer['farmer_id']}", case_id,
                               consent_id)  # fmt: skip
         bureau = await _get(sim, f"/bureau/v1/reports/{customer['pan']}", case_id, consent_id)
-    signals = _signals(case, rain, crop, bureau)
+        own = await _get(sim, f"/cbs/v1/customers/{case['customer_id']}/loans", case_id)
+    signals = _signals(case, rain, crop, bureau, (own or {}).get("loans") if customer else None)
+    # Repayments: the first instalment of every loan here falls due after the simulated
+    # today, so nothing can have been missed yet; the date is shown so nobody assumes.
+    first_due = None
+    for record in reversed(trail):
+        detail = record["detail"] or {}
+        offer = detail.get("offer") or (detail.get("decision") or {}).get("offer") or {}
+        if record["kind"] in ("offer.made", "review.submitted", "decision.made") and offer:
+            first_due = offer.get("first_due") or offer.get("due_date")
+            break
     severity = ("high" if any(s["severity"] == "high" for s in signals)
                 else "watch" if signals else "clear")  # fmt: skip
     return {
@@ -105,6 +127,7 @@ async def _check(sim: Any, case: dict) -> dict:
         "severity": severity,
         "signals": signals,
         "gaps": gaps,
+        "first_due": first_due,
         "rainfall_pct": (rain or {}).get("percent_of_normal"),
         "crop_pct": (crop or {}).get("percent_of_normal"),
     }
@@ -113,11 +136,12 @@ async def _check(sim: Any, case: dict) -> dict:
 async def scan(store: Any, sim: Any) -> dict:
     """Check every loan paid out; flag the new warnings on their cases."""
     cases = [c for c in await store.list_cases(limit=1000) if c["status"] == DISBURSED]
-    rows = await asyncio.gather(*(_check(sim, c) for c in cases))
+    trails = {c["case_id"]: await store.audit_trail(c["case_id"]) for c in cases}
+    rows = await asyncio.gather(*(_check(sim, c, trails[c["case_id"]]) for c in cases))
     for row in rows:
         if row["severity"] == "clear":
             continue
-        trail = await store.audit_trail(row["case_id"])
+        trail = trails[row["case_id"]]
         seen = {tuple(sorted(s["kind"] for s in (r["detail"] or {}).get("signals", [])))
                 for r in trail if r["kind"] == "monitoring.flagged"}  # fmt: skip
         kinds = tuple(sorted(s["kind"] for s in row["signals"]))

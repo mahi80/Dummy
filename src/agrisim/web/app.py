@@ -28,7 +28,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from starlette.middleware.sessions import SessionMiddleware
 
-from agrisim import campaigns, demo_kit, early_warning, portfolio
+from agrisim import campaigns, demo_kit, early_warning, model_risk, portfolio, schemes
 from agrisim.config import Settings
 from agrisim.documents import dummy, ensure_policy_library, search_policy
 from agrisim.documents.kinds import KINDS
@@ -37,6 +37,7 @@ from agrisim.guard import Guard
 from agrisim.guard.pii import summary as pii_summary
 from agrisim.guard.pii import vault_for
 from agrisim.intake.flow import AGREE, DONE, GREETING, Intake, parse_dob
+from agrisim.intake.flow import DISTRICTS as DISTRICT_OPTIONS
 from agrisim.intake.model import IntakeModel
 from agrisim.journey import paperwork
 from agrisim.journey.runner import ReviewError
@@ -901,6 +902,117 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             return {"problem": f"The scan could not reach the service bus: {exc}", "rows": [],
                     "loans": 0, "high": 0, "watch": 0}  # fmt: skip
 
+    # --- schemes: product variants ------------------------------------------------------
+
+    async def schemes_context(request: Request, problem: str | None = None) -> dict:
+        platform = platform_of(request)
+        rule_sets = await platform.rules.products()
+        existing = await platform.store.list_schemes()
+        suggestions: list[dict] = []
+        try:
+            world_rain = await rainfall_by_district(request)
+            book = portfolio.summarise(await platform.store.list_cases(limit=1000),
+                                       campaign=await preapproval_page(request))  # fmt: skip
+            suggestions = schemes.suggest(rainfall=world_rain, portfolio=book,
+                                          campaign=await preapproval_page(request),
+                                          existing=existing)  # fmt: skip
+        except Exception as exc:
+            log.warning("no scheme suggestions: %s", exc)
+        return {
+            "schemes": [schemes.describe(s) for s in existing],
+            "suggestions": [x | {"summary": schemes.summary(x)} for x in suggestions],
+            "products": schemes.as_options(rule_sets),
+            "districts": [d for d, _ in DISTRICT_OPTIONS],
+            "me": auth.require_user(request)["id"],
+            "limits": {"max_rate_discount": schemes.MAX_RATE_DISCOUNT},
+            "problem": problem,
+        }
+
+    async def rainfall_by_district(request: Request) -> list[dict]:
+        sim = platform_of(request).sim
+        out = []
+        for district, _ in DISTRICT_OPTIONS:
+            try:
+                out.append(await sim.call(early_warning.CONSUMER, f"/agri/v1/weather/{district}",
+                                          correlation_id="SCHEMES"))  # fmt: skip
+            except Exception:
+                continue
+        return out
+
+    @app.get("/schemes")
+    async def schemes_page(request: Request):
+        auth.require_underwriter(request)
+        return await schemes_context(request)
+
+    @app.post("/schemes")
+    async def schemes_create(request: Request):
+        """Draft a scheme: typed by a person, or taken from a suggestion."""
+        user = auth.require_underwriter(request)
+        await auth.check_csrf(request)
+        platform = platform_of(request)
+        form = await request.form()
+        rule_sets = schemes.base_products(await platform.rules.products())
+        try:
+            if form.get("suggestion"):
+                ctx = await schemes_context(request)
+                pick = next((x for x in ctx["suggestions"] if x["name"] == form.get("suggestion")),
+                            None)  # fmt: skip
+                if pick is None:
+                    raise schemes.SchemeError("That suggestion is no longer open.")
+                why = await schemes.word(platform.drafter, pick) or pick["why"]
+                spec = {k: pick[k] for k in ("name", "base_product", "targets", "changes",
+                                             "valid_days")} | {
+                    "why": why, "facts": pick["facts"]}  # fmt: skip
+                scheme = schemes.new(spec, by=user["id"], source="suggested from data")
+            else:
+                data = {
+                    k: form.get(k)
+                    for k in (
+                        "name",
+                        "base_product",
+                        "why",
+                        "rate_discount_pct",
+                        "processing_fee_pct",
+                        "valid_days",
+                        "crops",
+                        "insurance_required",
+                    )
+                }
+                data["districts"] = form.getlist("districts")
+                spec = schemes.clean(data, rule_sets, [d for d, _ in DISTRICT_OPTIONS])
+                scheme = schemes.new(spec, by=user["id"])
+        except schemes.SchemeError as exc:
+            return await schemes_context(request, problem=str(exc))
+        await platform.store.save_scheme(scheme)
+        return await schemes_context(request)
+
+    @app.post("/schemes/{scheme_id}/{action}")
+    async def schemes_act(request: Request, scheme_id: str, action: str):
+        user = auth.require_underwriter(request)
+        await auth.check_csrf(request)
+        store = platform_of(request).store
+        scheme = next((s for s in await store.list_schemes() if s["scheme_id"] == scheme_id),
+                      None)  # fmt: skip
+        if scheme is None or action not in ("approve", "retire"):
+            raise NotFound
+        try:
+            changed = (schemes.approve(scheme, user["id"], date.today()) if action == "approve"
+                       else schemes.retire(scheme, user["id"], date.today()))  # fmt: skip
+        except schemes.SchemeError as exc:
+            return await schemes_context(request, problem=str(exc))
+        await store.save_scheme(changed)
+        return await schemes_context(request)
+
+    # --- model risk: fairness and how the rules perform -----------------------------------
+
+    @app.get("/model-risk")
+    async def model_risk_page(request: Request):
+        auth.require_underwriter(request)
+        store = platform_of(request).store
+        cases = [c for c in await store.list_cases(limit=1000) if c.get("lane")]
+        trails = {c["case_id"]: await store.audit_trail(c["case_id"]) for c in cases}
+        return model_risk.review(cases, trails)
+
     @app.post("/apply/new")
     async def apply_new(request: Request):
         user = auth.require_applicant(request)
@@ -1342,6 +1454,10 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             else:
                 draft["answers"]["consent"] = True
                 application = intake.application(draft)
+                scheme = schemes.best_for(await platform.store.list_schemes(), application,
+                                          date.today())  # fmt: skip
+                if scheme:
+                    application["scheme"] = schemes.on_application(scheme)
                 await applicant_says(request, case_id, "I agree. Please send my application.")
                 user = auth.require_user(request)
                 try:
@@ -1361,6 +1477,15 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
                         "later.",
                         phrase=False,
                     )  # fmt: skip
+                    if scheme:
+                        await platform.store.audit(
+                            case_id, "scheme.applied",
+                            f"Sent under scheme {scheme['name']} ({schemes.summary(scheme)})",
+                            actor="intake", detail=application["scheme"],
+                        )  # fmt: skip
+                        await bot_says(request, case_id, (
+                            f"Good news: the {scheme['name']} scheme applies to you "
+                            f"({schemes.summary(scheme)})."), phrase=False)  # fmt: skip
                     spawn(platform.runner.run(case_id))
         context = await chat_context(request, case_id, problem=problem)
         return await render(request, "_chat_live.html", context)

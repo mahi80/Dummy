@@ -1,15 +1,15 @@
 "use client";
 import Link from "next/link";
 import useSWR from "swr";
-import { CloudRain, Leaf, ShieldAlert } from "lucide-react";
+import { CloudRain, Landmark, Leaf, ShieldAlert } from "lucide-react";
 import { PageHead } from "@/components/page-head";
 import { Section } from "@/components/case/panels";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { fetcher } from "@/lib/api";
-import { inr } from "@/lib/format";
+import { day, inr } from "@/lib/format";
 
-const ICON: Record<string, any> = { rainfall: CloudRain, crop_health: Leaf, bureau: ShieldAlert };
+const ICON: Record<string, any> = { rainfall: CloudRain, crop_health: Leaf, bureau: ShieldAlert, bank_loans: Landmark };
 const TONE: Record<string, "red" | "mustard" | "green"> = { high: "red", watch: "mustard", clear: "green" };
 const WORD: Record<string, string> = { high: "Act now", watch: "Watch", clear: "Clear" };
 
@@ -29,7 +29,7 @@ export default function EarlyWarning() {
       {data && !data.problem && (
         <p className="text-sm">
           {data.loans} loan{data.loans === 1 ? "" : "s"} scanned: <strong className="text-red">{data.high} to act on now</strong>, <strong>{data.watch} to watch</strong>.
-          {t && <span className="text-muted"> Signals: rainfall under {t.rainfall_watch}% of normal (under {t.rainfall_high}% is urgent), a dry spell of {t.dry_spell_days} days or more, crop health under {t.crop_watch}% of normal (under {t.crop_high}% is urgent), late payments or a write-off at another lender.</span>}
+          {t && <span className="text-muted"> Signals: rainfall under {t.rainfall_watch}% of normal (under {t.rainfall_high}% is urgent), a dry spell of {t.dry_spell_days} days or more, crop health under {t.crop_watch}% of normal (under {t.crop_high}% is urgent), late payments or a write-off at another lender, another loan with this bank falling behind.</span>}
         </p>
       )}
       {data && rows.length === 0 && !data.problem && <Section title="Nothing to scan"><p className="text-sm text-muted">No loan has been paid out yet.</p></Section>}
@@ -58,6 +58,7 @@ export default function EarlyWarning() {
               </ul>
             )}
             {r.gaps.map((g: string) => <p key={g} className="mt-2 text-xs text-muted">{g}.</p>)}
+            {r.first_due && <p className="mt-2 text-xs text-muted">First instalment due {day(r.first_due)}: none due yet, so none missed.</p>}
           </li>
         ))}
       </ul>

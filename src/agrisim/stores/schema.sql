@@ -109,3 +109,11 @@ CREATE TABLE IF NOT EXISTS assistant_log (
     case_id  text
 );
 CREATE INDEX IF NOT EXISTS assistant_log_user ON assistant_log (user_id, ts DESC);
+
+-- Schemes: variants of a product, drafted by one person and approved by another.
+CREATE TABLE IF NOT EXISTS schemes (
+    scheme_id  text PRIMARY KEY,
+    status     text NOT NULL,
+    body       jsonb NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);

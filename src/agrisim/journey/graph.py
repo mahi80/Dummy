@@ -32,6 +32,7 @@ from typing import Any
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import RetryPolicy, interrupt
 
+from agrisim import schemes
 from agrisim.config import Settings
 from agrisim.documents import kinds
 from agrisim.documents.embeddings import Embedder
@@ -99,7 +100,38 @@ def build_graph(deps: Deps, checkpointer: Any):
         return state["application"].get("product") or DEFAULT_PRODUCT
 
     async def rules_for(state: CaseState) -> dict:
-        return await deps.rules.active(product_of(state))
+        # A scheme the case was sent under changes some terms; the credit rules stay.
+        return schemes.apply(await deps.rules.active(product_of(state)),
+                             state["application"].get("scheme"))  # fmt: skip
+
+    def offer_extras(offer: dict | None, state: CaseState) -> dict | None:
+        """What a scheme and crop insurance add to an offer, in words for the borrower."""
+        if not offer:
+            return offer
+        out = dict(offer)
+        scheme = state["application"].get("scheme")
+        if scheme:
+            out["scheme"] = {"scheme_id": scheme["scheme_id"], "name": scheme["name"],
+                             "text": f"Scheme {scheme['name']}: {scheme['summary']}"}  # fmt: skip
+        ins = (state.get("facts") or {}).get("insurance")
+        if ins:
+            required = bool(scheme and scheme["changes"].get("insurance_required"))
+            if ins["enrolled"]:
+                text = f"Your crop is insured under the crop insurance scheme ({ins['policy_no']})"
+            elif required:
+                text = (
+                    f"This scheme needs crop insurance: you are enrolled at sanction, for a "
+                    f"premium of about {inr(ins['farmer_premium'])}"
+                )
+            else:
+                text = (
+                    f"Your crop is not insured. You can enrol at sanction for about "
+                    f"{inr(ins['farmer_premium'])} ({ins['farmer_premium_pct']:g}% of "
+                    f"{inr(ins['sum_insured'])} insured)"
+                )
+            out["insurance"] = {"enrolled": ins["enrolled"], "required": required,
+                                "premium": ins["farmer_premium"], "text": text}  # fmt: skip
+        return out
 
     async def note(case_id: str, summary: str, kind: str = "journey.step", **detail: Any) -> None:
         await store.audit(case_id, kind, summary, actor="journey", detail=detail)
@@ -290,10 +322,24 @@ def build_graph(deps: Deps, checkpointer: Any):
             else f"{count} loan{'' if count == 1 else 's'} with the bank"
         )
         await note(case_id, f"Bank data read: {history}, {held}", step="data", source="bank")
-        return {
-            "facts": {"account": account, "loans": loans["loans"] if loans else None},
-            "data_gaps": [gap for gap in (gap_a, gap_b) if gap],
-        }
+        facts: dict[str, Any] = {"account": account, "loans": loans["loans"] if loans else None}
+        customer = state["facts"]["customer"]
+        if customer.get("origin") == "onboarded" and state.get("consent"):
+            # New to the bank: its own account says little, so the accounts the applicant
+            # holds elsewhere are read through the account aggregator, under the consent
+            # for bank data. Shown to the underwriter; the scorecard does not use them yet.
+            aa, _ = await soft(case_id, "credit-data", "get_aa_statements",
+                               {"pan": customer["pan"]}, gap="account aggregator",
+                               consent_id=state["consent"]["consent_id"])  # fmt: skip
+            if aa is not None:
+                facts["aa"] = aa
+                n = len(aa["accounts"])
+                await note(case_id, (
+                    f"Account aggregator: {n} account{'' if n == 1 else 's'} at other banks, "
+                    f"{inr(aa['credits_12m'])} in over 12 months" if n else
+                    "Account aggregator: no accounts at other banks"),
+                    step="data", source="aa")  # fmt: skip
+        return {"facts": facts, "data_gaps": [gap for gap in (gap_a, gap_b) if gap]}
 
     async def gather_bureau(state: CaseState) -> dict:
         report, gap = await soft(
@@ -321,7 +367,7 @@ def build_graph(deps: Deps, checkpointer: Any):
             return {}
         customer, consent_id = state["facts"]["customer"], state["consent"]["consent_id"]
         farmer_id, address = customer.get("farmer_id"), customer["address"]
-        land = crops = None
+        land = crops = insurance = None
         gaps: list[str | None] = []
         if farmer_id:
             reads = [soft(case_id, "agri-data", "get_land_record", {"farmer_id": farmer_id},
@@ -331,6 +377,9 @@ def build_graph(deps: Deps, checkpointer: Any):
                 reads.append(soft(case_id, "agri-data", "get_crop_sown",
                                   {"farmer_id": farmer_id, "season": app.get("season", "rabi")},
                                   gap="crop registry", consent_id=consent_id))  # fmt: skip
+                reads.append(soft(case_id, "agri-data", "get_crop_insurance",
+                                  {"farmer_id": farmer_id, "season": app.get("season", "rabi")},
+                                  gap="crop insurance", consent_id=consent_id))  # fmt: skip
             results = await asyncio.gather(*reads)
             land, gap_a = results[0]
             gaps.append(gap_a)
@@ -338,6 +387,7 @@ def build_graph(deps: Deps, checkpointer: Any):
                 sown, gap_b = results[1]
                 crops = sown["records"] if sown else None
                 gaps.append(gap_b)
+                insurance = results[2][0]  # not having it is not a gap in the file
         per_acre = None
         if app.get("crop"):
             place = {"state": address["state"], "district": address["district"],
@@ -360,8 +410,20 @@ def build_graph(deps: Deps, checkpointer: Any):
             )
             seen = f"{land['total_area_acres']} acres held by {land['owner_name']}; {sown_text}"
         await note(case_id, f"Land and crop records read: {seen}", step="data", source="agri")
+        if insurance is not None:
+            await note(case_id, "Crop insurance: " + (
+                f"insured under {insurance['scheme']}, policy {insurance['policy_no']}"
+                if insurance["enrolled"] else
+                f"not insured; enrolment at sanction costs the farmer about "
+                f"{inr(insurance['farmer_premium'])}"),
+                step="data", source="insurance")  # fmt: skip
         return {
-            "facts": {"land": land, "crops": crops, "scale_of_finance": per_acre},
+            "facts": {
+                "land": land,
+                "crops": crops,
+                "scale_of_finance": per_acre,
+                "insurance": insurance,
+            },
             "data_gaps": [gap for gap in gaps if gap],
         }
 
@@ -468,6 +530,7 @@ def build_graph(deps: Deps, checkpointer: Any):
         )
         plan = (state.get("tailoring") or {}).get("plan")
         decision = decide(rule_set, features, today, plan)
+        decision["offer"] = offer_extras(decision.get("offer"), state)
 
         refs: dict[str, dict] = {}
         for reason in decision["reasons"]:
@@ -593,7 +656,7 @@ def build_graph(deps: Deps, checkpointer: Any):
             offer = make_offer(
                 amount, decision["score"], decision["features"], rule_set, today, plan
             )
-        offer = offer | {
+        offer = offer_extras(offer, state) | {
             "security_required": amount > rule_set["params"]["collateral_free_cap"],
         }
         await store.audit(

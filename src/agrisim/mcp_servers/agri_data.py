@@ -40,6 +40,17 @@ def build(esb: EsbClient) -> FastMCP:
         path = f"/agri/v1/crops/{farmer_id}"
         return await bus(esb.get(path, case_id=case_id, consent_id=consent_id, season=season))
 
+    @mcp.tool(annotations=READ, meta=needs_consent("crop_registry"))
+    async def get_crop_insurance(
+        farmer_id: FarmerId,
+        season: Annotated[str, Field(description="'rabi', 'kharif' or 'annual'.")],
+        case_id: CaseId,
+        consent_id: Annotated[str, Field(description="Consent covering crop records.")],
+    ) -> dict:
+        """Check whether the farmer's crop is insured under the crop insurance scheme."""
+        path = f"/agri/v1/insurance/{farmer_id}"
+        return await bus(esb.get(path, case_id=case_id, consent_id=consent_id, season=season))
+
     @mcp.tool(annotations=READ)
     async def get_scale_of_finance(
         state: Annotated[str, Field(description="State name.")],

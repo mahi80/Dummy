@@ -33,9 +33,11 @@ from agrisim.audit import JsonlLog, now_iso
 from agrisim.config import consumer_token
 from agrisim.esb.faults import FaultPlan
 from agrisim.sot import (
+    AccountAggregator,
     BusinessRegistry,
     CoreBanking,
     CreditBureau,
+    CropInsurance,
     KycRegistry,
     LandRecords,
     LoanSystem,
@@ -88,6 +90,16 @@ CATALOGUE: tuple[Service, ...] = (
         "satellite crop monitoring",
         consent=True,
     ),
+    Service(
+        "agri.insurance.get.v1",
+        "GET",
+        "/agri/v1/insurance/{farmer_id}",
+        "crop insurance portal",
+        consent=True,
+    ),
+    Service(
+        "aa.statements.get.v1", "GET", "/aa/v1/statements/{pan}", "account aggregator", consent=True
+    ),  # fmt: skip
     Service("biz.gst.get.v1", "GET", "/biz/v1/gst/{pan}", "GST network", consent=True),
     Service("biz.udyam.get.v1", "GET", "/biz/v1/udyam/{pan}", "Udyam registry"),
 )
@@ -98,7 +110,7 @@ ACL = {
     "mcp:customer-kyc": "kyc.",
     "mcp:core-banking": "cbs.",
     "mcp:loan-system": "los.",
-    "mcp:credit-data": "bureau.",
+    "mcp:credit-data": ("bureau.", "aa."),
     "mcp:agri-data": "agri.",
     "mcp:business-data": "biz.",
     # Bank batch jobs are consumers too, each limited to what its job needs.
@@ -187,7 +199,7 @@ def create_esb_app(world: World, audit: JsonlLog, faults: FaultPlan | None = Non
     cbs, los = CoreBanking(world), LoanSystem(world)
     kyc, bureau, agri = KycRegistry(world), CreditBureau(world), LandRecords(world)
     biz = BusinessRegistry(world)
-    watch = Monitoring(world)
+    watch, insurance, aa = Monitoring(world), CropInsurance(world), AccountAggregator(world)
 
     def bus(service: Service):
         """Checks every call goes through before it reaches a system of truth."""
@@ -396,6 +408,14 @@ def create_esb_app(world: World, audit: JsonlLog, faults: FaultPlan | None = Non
     @route("agri.crop-health.get.v1")
     async def get_crop_health(request: Request, farmer_id: str):
         return _ok(request, watch.crop_health(farmer_id))
+
+    @route("agri.insurance.get.v1")
+    async def get_insurance(request: Request, farmer_id: str, season: str = "rabi"):
+        return _ok(request, insurance.policy(farmer_id, season))
+
+    @route("aa.statements.get.v1")
+    async def get_aa_statements(request: Request, pan: str):
+        return _ok(request, aa.fetch(pan))
 
     # --- business registries ---------------------------------------------------------
 

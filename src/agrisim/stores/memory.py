@@ -21,6 +21,7 @@ class MemoryStore:
     def __init__(self) -> None:
         self._cases: dict[str, dict] = {}
         self._consents: dict[str, dict] = {}
+        self._schemes: dict[str, dict] = {}
         self._audit: dict[str, list[dict]] = {}
         self._documents: dict[str, dict] = {}
         self._chunks: list[dict] = []
@@ -152,6 +153,12 @@ class MemoryStore:
 
     async def count_chunks(self) -> int:
         return len(self._chunks)
+
+    async def save_scheme(self, scheme: dict) -> None:
+        self._schemes[scheme["scheme_id"]] = dict(scheme)
+
+    async def list_schemes(self) -> list[dict]:
+        return [dict(s) for s in reversed(self._schemes.values())]
 
     async def log_assistant(self, record: dict) -> dict:
         row = {"id": len(self._assistant) + 1, "ts": now_iso(), **record}

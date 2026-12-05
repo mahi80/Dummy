@@ -33,6 +33,14 @@ PRODUCT_NAME = {
     "mudra": "Mudra",
     "sme-working-capital": "SME working capital",
 }
+SECTOR_WORDS = {
+    "crop_farming": "Crop farming",
+    "dairy_poultry": "Dairy and poultry",
+    "kirana": "Shops",
+    "micro_enterprise": "Micro businesses",
+    "sme": "Registered SMEs",
+    "not given yet": "Not given yet",
+}
 AGRICULTURE = {"crop-loan", "tractor-loan", "dairy-poultry"}
 MICRO_SMALL = {"kirana-working-capital", "mudra", "sme-working-capital"}
 SMALL_MARGINAL_ACRES = 4.94  # two hectares: a small or marginal farmer
@@ -138,6 +146,20 @@ def summarise(cases: list[dict], *, campaign: dict | None = None,
                                               (OFFER_MADE, DISBURSED, "offer_not_accepted"))},
         {"step": "Paid out", "count": sum(1 for c in submitted if c["status"] == DISBURSED)},
     ]  # fmt: skip
+    per_sector: dict[str, dict] = defaultdict(lambda: {"started": 0, "sent": 0, "offer": 0,
+                                                       "paid": 0})  # fmt: skip
+    for c in chat:
+        app_ = c.get("application") or {}
+        sector = (((app_.get("draft") or {}).get("answers") or {}).get("sector")
+                  or (app_.get("applicant") or {}).get("sector") or "not given yet")  # fmt: skip
+        row = per_sector[SECTOR_WORDS.get(sector, sector)]
+        row["started"] += 1
+        if c["status"] != INTAKE:
+            row["sent"] += 1
+        if c["status"] in (OFFER_MADE, DISBURSED, "offer_not_accepted"):
+            row["offer"] += 1
+        if c["status"] == DISBURSED:
+            row["paid"] += 1
     stopped: dict[str, int] = defaultdict(int)
     for c in chat:
         if c["status"] == INTAKE:
@@ -175,6 +197,10 @@ def summarise(cases: list[dict], *, campaign: dict | None = None,
         },  # fmt: skip
         "psl": psl,
         "funnel": funnel,
+        "funnel_by_sector": [
+            {"sector": k, **v}
+            for k, v in sorted(per_sector.items(), key=lambda kv: -kv[1]["started"])
+        ],
         "stopped": [
             {"stage": k, "count": v} for k, v in sorted(stopped.items(), key=lambda kv: -kv[1])
         ],

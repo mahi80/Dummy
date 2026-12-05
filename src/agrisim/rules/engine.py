@@ -383,6 +383,16 @@ def make_offer(
         for row in rule_set["pricing"]
         if "when" not in row or test(row["when"], facts, params)
     )
+    # Short-term crop credit up to the scheme's limit is lent at the rate the government
+    # subsidises, with a further rebate for repaying on time.
+    subvention = params.get("interest_subvention")
+    if subvention and amount <= subvention["up_to"]:
+        rate = min(rate, subvention["borrower_rate_pct"])
+    else:
+        subvention = None
+    if params.get("scheme_rate_discount_pct"):
+        rate = round(max(params.get("scheme_min_rate_pct", 4.0),
+                         rate - params["scheme_rate_discount_pct"]), 2)  # fmt: skip
     rows = schedule(amount, rate, plan, features, params, today)
     due = date.fromisoformat(rows[-1]["due"])
     tenor = max(1, months_between(today, due))
@@ -417,6 +427,19 @@ def make_offer(
         "installment": rows[0]["payment"] if len(rows) > 1 else None,
         "revolving": plan["plan"] == "revolving",
         "total_interest": sum(row["interest"] for row in rows),
+        "subvention": (
+            {
+                "scheme": subvention["scheme"],
+                "rate_pct": rate,
+                "prompt_repayment_pct": subvention["prompt_repayment_pct"],
+                "effective_pct": round(rate - subvention["prompt_repayment_pct"], 2),
+                "text": f"Government interest subvention: {rate:g}% a year, and "
+                f"{subvention['prompt_repayment_pct']:g}% back if you repay on time, so "
+                f"{rate - subvention['prompt_repayment_pct']:g}%",
+            }
+            if subvention
+            else None
+        ),  # fmt: skip
         "schedule": rows,
         "cooling_off_days": params["cooling_off_days"],
     }

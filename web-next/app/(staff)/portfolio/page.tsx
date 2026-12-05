@@ -104,6 +104,22 @@ export default function Portfolio() {
             <p className="mt-4 text-sm text-muted">Unfinished: {data.stopped.map((s: any) => `${s.count} at ${s.stage.toLowerCase()}`).join(", ")}.</p>
           )}
           <p className="mt-2 text-sm text-muted">Decided: {data.lanes.green} straight through, {data.lanes.amber} to an underwriter, {data.lanes.decline} declined.</p>
+          {data.funnel_by_sector?.length > 0 && (
+            <table className="mt-4 w-full text-sm">
+              <thead className="text-left text-xs text-muted"><tr><th className="py-1.5 pr-2">By sector</th><th className="py-1.5 pr-2 text-right">Started</th><th className="py-1.5 pr-2 text-right">Sent</th><th className="py-1.5 pr-2 text-right">Offer</th><th className="py-1.5 text-right">Paid</th></tr></thead>
+              <tbody>
+                {data.funnel_by_sector.map((r: any) => (
+                  <tr key={r.sector} className="border-t border-line">
+                    <td className="py-1.5 pr-2 font-semibold">{r.sector}</td>
+                    <td className="py-1.5 pr-2 text-right num">{r.started}</td>
+                    <td className="py-1.5 pr-2 text-right num">{r.sent}</td>
+                    <td className="py-1.5 pr-2 text-right num">{r.offer}</td>
+                    <td className="py-1.5 text-right num">{r.paid}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </Section>
       </div>
 

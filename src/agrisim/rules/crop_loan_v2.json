@@ -26,7 +26,13 @@
       "rabi": "06-30",
       "kharif": "01-31"
     },
-    "annual_tenor_months": 12
+    "annual_tenor_months": 12,
+    "interest_subvention": {
+      "up_to": 300000,
+      "borrower_rate_pct": 7.0,
+      "prompt_repayment_pct": 3.0,
+      "scheme": "Modified Interest Subvention Scheme (simulated)"
+    }
   },
   "scorecard": [
     {

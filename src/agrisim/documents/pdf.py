@@ -91,6 +91,15 @@ def kfs_pdf(case_id: str, customer: dict, offer: dict) -> bytes:
             ("Security", "None" if not offer.get("security_required") else "Required"),
             ("Cooling-off period", f"{offer['cooling_off_days']} days from disbursal"),
         ]
+        + [
+            (label, (offer.get(key) or {}).get("text"))
+            for label, key in (
+                ("Interest subvention", "subvention"),
+                ("Scheme", "scheme"),
+                ("Crop insurance", "insurance"),
+            )
+            if (offer.get(key) or {}).get("text")
+        ]  # fmt: skip
     )
     pdf.para(
         "During the cooling-off period you may cancel the loan by repaying the principal and "

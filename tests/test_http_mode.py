@@ -87,14 +87,14 @@ def http_settings(settings, services):
 async def test_the_journey_runs_across_real_processes(http_settings):
     async with open_platform(http_settings) as platform:
         assert platform.world is None, "the synthetic world lives in the bus process"
-        assert len(platform.gateway.tools) == 15
+        assert len(platform.gateway.tools) == 17
         applications = await platform.sim.persona_applications()
 
         green = await platform.runner.open_case(applications["green"])
         state = await platform.runner.run(green)
         assert (await platform.store.get_case(green))["status"] == "disbursed"
         assert state["loan"]["loan_id"].startswith("LN-")
-        assert len(await platform.sim.bus_audit(green)) == 11
+        assert len(await platform.sim.bus_audit(green)) == 12
         assert (await platform.sim.summary())["loans_disbursed"] == 1
 
         outage = await platform.runner.open_case(applications["rail-down"])

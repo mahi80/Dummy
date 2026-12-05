@@ -288,6 +288,18 @@ class PgStore:
         row = await self._one("SELECT count(*) AS n FROM doc_chunks")
         return row["n"]
 
+    async def save_scheme(self, scheme: dict) -> None:
+        await self._one(
+            "INSERT INTO schemes (scheme_id, status, body) VALUES (%s, %s, %s) "
+            "ON CONFLICT (scheme_id) DO UPDATE SET status = EXCLUDED.status, "
+            "body = EXCLUDED.body, updated_at = now() RETURNING scheme_id",
+            scheme["scheme_id"], scheme["status"], Jsonb(scheme),
+        )  # fmt: skip
+
+    async def list_schemes(self) -> list[dict]:
+        rows = await self._all("SELECT body FROM schemes ORDER BY updated_at DESC")
+        return [row["body"] for row in rows]
+
     async def log_assistant(self, record: dict) -> dict:
         row = await self._one(
             "INSERT INTO assistant_log "

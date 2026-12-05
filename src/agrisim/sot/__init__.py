@@ -10,9 +10,11 @@ from agrisim.sot.errors import SotError
 from agrisim.sot.kyc_registry import KycRegistry
 from agrisim.sot.land_records import LandRecords
 from agrisim.sot.loan_system import LoanSystem
-from agrisim.sot.monitoring import Monitoring
+from agrisim.sot.monitoring import AccountAggregator, CropInsurance, Monitoring
 
 __all__ = [
+    "AccountAggregator",
+    "CropInsurance",
     "BusinessRegistry",
     "CoreBanking",
     "CreditBureau",

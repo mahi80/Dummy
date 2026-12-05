@@ -199,7 +199,7 @@ async def test_the_bus_and_the_audit_trail_agree_on_what_was_called(platform, ap
     trail = await platform.store.audit_trail(case_id)
     tool_calls = [record for record in trail if record["kind"] == "tool.call"]
     bus_calls = await platform.sim.bus_audit(case_id)
-    assert len(tool_calls) == len(bus_calls) == 11
+    assert len(tool_calls) == len(bus_calls) == 12  # with the crop insurance check
     assert {call["case_id"] for call in bus_calls} == {case_id}
 
 

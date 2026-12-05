@@ -723,7 +723,16 @@ def chat_thread(case: dict, state: dict, trail: list[dict], documents: list[dict
                 f"Here is your offer: {inr(terms['amount'])} at {terms['annual_rate_pct']}% a "
                 f"year. The processing fee is {inr(terms['processing_fee'])}, which makes the "
                 f"yearly cost {terms['apr_pct']}% all in. {how} "
-                "Please read the Key Fact Statement before you answer.",
+                + "".join(
+                    f"{extra}. "
+                    for extra in (
+                        (terms.get("subvention") or {}).get("text"),
+                        (terms.get("scheme") or {}).get("text"),
+                        (terms.get("insurance") or {}).get("text"),
+                    )
+                    if extra
+                )
+                + "Please read the Key Fact Statement before you answer.",
                 record,
                 f"{case['case_id']}-kfs",
             )

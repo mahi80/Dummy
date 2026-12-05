@@ -130,7 +130,7 @@ def test_a_clean_application_gets_an_offer_and_the_applicant_accepts_it(app, cli
     assert status_of(app, client, url) == "offer_made"
     for expected in ("seeds and fertiliser for wheat", "Kisan Credit Card crop loan",
                      "Your application CASE-", "Please wait here", "Your records are in order",
-                     "Here is your offer: ₹1,00,000 at 8.5% a year", "Read the Key Fact Statement",
+                     "Here is your offer: ₹1,00,000 at 7.0% a year", "Read the Key Fact Statement",
                      "Accept the offer", "Nothing is booked until you accept"):  # fmt: skip
         assert expected in html, expected
     assert not app.state.platform.world.booked_loans, "an open offer books nothing"

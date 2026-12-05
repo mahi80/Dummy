@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import useSWR from "swr";
-import { BadgeCheck, BookOpenText, CloudRain, PieChart, Gauge, Inbox, LayoutDashboard, LogOut, Menu, ScrollText, ServerCog, ShieldCheck, X } from "lucide-react";
+import { BadgeCheck, BookOpenText, CloudRain, PieChart, Scale, Sparkles, Gauge, Inbox, LayoutDashboard, LogOut, Menu, ScrollText, ServerCog, ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
 import { Brand, SimulationNote } from "./brand";
 import { signOut, useSession } from "./use-session";
@@ -16,6 +16,8 @@ const NAV = [
   { href: "/portfolio", label: "Portfolio", icon: PieChart },
   { href: "/pre-approved", label: "Pre-approved offers", icon: BadgeCheck },
   { href: "/early-warning", label: "Early warning", icon: CloudRain },
+  { href: "/schemes", label: "Schemes", icon: Sparkles },
+  { href: "/model-risk", label: "Model risk", icon: Scale },
   { href: "/rules", label: "Products and rules", icon: ScrollText },
   { href: "/policy", label: "Policy", icon: BookOpenText },
   { href: "/systems", label: "Systems", icon: ServerCog },
