@@ -26,11 +26,27 @@ function SignIn() {
   // A Google sign-in that was turned back (for example, not on the underwriter list).
   const [error, setError] = useState<string | null>(params.get("error"));
 
+  // The free host puts the server to sleep when idle; the first call can fail or take up
+  // to a minute. Keep asking until it answers, and never guess the sign-in method meanwhile.
+  const [waking, setWaking] = useState(false);
   useEffect(() => {
-    session(true).then((s) => {
-      if (s.user) window.location.href = s.role === "applicant" ? "/apply" : "/";
-      setInfo(s);
-    });
+    let stop = false;
+    (async () => {
+      for (let attempt = 0; !stop; attempt++) {
+        try {
+          const s = await session(true);
+          if (s.user) window.location.href = s.role === "applicant" ? "/apply" : "/";
+          setInfo(s);
+          return;
+        } catch {
+          setWaking(true);
+          await new Promise((r) => setTimeout(r, Math.min(2000 + attempt * 1000, 5000)));
+        }
+      }
+    })();
+    return () => {
+      stop = true;
+    };
   }, []);
   useEffect(() => setName(role === "applicant" ? "Lakshmi Patel" : "Asha Rao"), [role]);
 
@@ -103,7 +119,14 @@ function SignIn() {
             ))}
           </div>
 
-          {info?.auth_mode === "google" ? (
+          {!info ? (
+            <div role="status" className="mt-8 flex items-center gap-3 rounded-xl bg-surface p-4 text-sm">
+              <span className="size-4 shrink-0 animate-spin rounded-full border-2 border-leaf border-t-transparent" />
+              {waking
+                ? "Waking the server up. It sleeps when nobody has used it for a while; this takes up to a minute."
+                : "Loading…"}
+            </div>
+          ) : info.auth_mode === "google" ? (
             <div className="mt-8 space-y-3">
               {error && <p role="alert" className="rounded-xl bg-red-soft px-4 py-3 text-sm text-red">{error}</p>}
               {info.google_ready ? (

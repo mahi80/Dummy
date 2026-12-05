@@ -11,6 +11,7 @@ let csrf: string | null = null;
 
 export async function session(force = false): Promise<Session> {
   const res = await fetch("/api/session", { cache: "no-store", credentials: "same-origin" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`); // the server is asleep or restarting
   const data = (await res.json()) as Session;
   if (force || !csrf || data.csrf) csrf = data.csrf;
   return data;
