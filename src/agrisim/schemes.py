@@ -226,7 +226,7 @@ def suggest(*, rainfall: list[dict], portfolio: dict, campaign: dict | None,
             "facts": [
                 f"{len(open_offers)} customers in {district} have a pre-approved offer "
                 f"they have not taken up, worth up to {inr(sum(o['amount'] for o in open_offers))}",
-                f"{_count(lent.get(district, {'loans': 0})['loans'], 'loan')} paid out there so far",
+                _count(lent.get(district, {"loans": 0})["loans"], "loan") + " paid out there so far",
             ],
             "why": (f"Many customers in {district} qualify but have not applied. Waiving the "
                     "processing fee for a few weeks gives the branch a reason to call them."),
