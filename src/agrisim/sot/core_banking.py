@@ -69,6 +69,28 @@ class CoreBanking:
             "monthly_credits": [{"month": m, "amount": round(a, 2)} for m, a in by_month.items()],
         }
 
+    def campaign_extract(self) -> dict:
+        """What the bank already knows of its own customers, for a pre-approval run.
+
+        Internal data only: the relationship, KYC, the savings account and loans with
+        this bank. Nothing from a bureau or registry leaves for marketing.
+        """
+        rows = []
+        for c in self.world.customers.values():
+            if c.origin != "seeded":
+                continue  # opened by an application: not yet a customer to market to
+            summary = self.account_summary(c.customer_id)
+            rows.append(
+                self.get_customer(c.customer_id)
+                | {
+                    "credits_12m": summary["total_credits"],
+                    "months_with_credits": summary["months_with_credits"],
+                    "loans": [asdict(loan) for loan in c.loans],
+                    "on_negative_list": c.pan in self.world.watchlist,  # the bank's own list
+                }
+            )
+        return {"as_of": self.world.business_date.isoformat(), "customers": rows}
+
     def loans(self, customer_id: str) -> dict:
         c = self._customer(customer_id)
         return {"customer_id": c.customer_id, "loans": [asdict(loan) for loan in c.loans]}
@@ -89,7 +111,7 @@ class CoreBanking:
         value_date = self.world.business_date.isoformat()
         c.transactions.append(Txn(value_date, float(amount), "credit", f"LOAN DISBURSAL {loan_id}"))
         record = {
-            "reference": f"DSB-{len(self.world.disbursals) + 1:06d}",
+            "reference": f"DSB-{loan_id.removeprefix('LN-')}",  # unique, like the loan
             "loan_id": loan_id,
             "customer_id": customer_id,
             "account_no": account_no,

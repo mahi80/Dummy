@@ -453,6 +453,28 @@ class Intake:
         out["problem"] = problem
         return out
 
+    def prefill(self, draft: dict, values: dict[str, str]) -> list[str]:
+        """Answers the bank already holds (a pre-approved offer), kept as if given.
+
+        Each is checked as a typed answer would be; one that does not pass is left
+        for the chat to ask. Returns the keys kept.
+        """
+        kept = []
+        for key, text in values.items():
+            item = next((f for f in self.fields(draft) if f.key == key), None)
+            if item is None or key in ("documents", "consent"):
+                continue
+            if key == "product":
+                if text in self.by_product and text in dict(item.options):
+                    self.apply(draft, key, text)
+                    kept.append(key)
+                continue
+            value, problem = validate(item, text)
+            if problem is None:
+                self.apply(draft, key, value)
+                kept.append(key)
+        return kept
+
     def remember(self, draft: dict, key: str, text: str) -> str | None:
         """Keep an answer given ahead of its question. Returns how it was understood."""
         item = next((f for f in self.fields(draft) if f.key == key), None)
@@ -531,6 +553,8 @@ class Intake:
         }
         for spec in offering.get("fields", []):
             app[spec["key"]] = a.get(spec["key"])
+        if draft.get("preapproval"):
+            app["preapproval"] = draft["preapproval"]
         return app
 
     def editable(self, draft: dict) -> list[dict]:

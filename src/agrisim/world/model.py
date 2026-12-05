@@ -141,5 +141,7 @@ class World:
     land_outages: set[str] = field(default_factory=set)
     booked_loans: dict[str, dict] = field(default_factory=dict)  # loan system, by loan ID
     disbursals: dict[str, dict] = field(default_factory=dict)  # core banking, by loan ID
+    # Weather by district for the running season (India Meteorological Department style).
+    rainfall: dict[str, dict] = field(default_factory=dict)
     # Persona name -> customer ID, for the scripted demo cases.
     personas: dict[str, str] = field(default_factory=dict)

@@ -15,6 +15,7 @@ import re
 import secrets
 import uuid
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from starlette.middleware.sessions import SessionMiddleware
 
-from agrisim import demo_kit
+from agrisim import campaigns, demo_kit, early_warning, portfolio
 from agrisim.config import Settings
 from agrisim.documents import dummy, ensure_policy_library, search_policy
 from agrisim.documents.kinds import KINDS
@@ -35,7 +36,7 @@ from agrisim.documents.reading import differences, read_upload
 from agrisim.guard import Guard
 from agrisim.guard.pii import summary as pii_summary
 from agrisim.guard.pii import vault_for
-from agrisim.intake.flow import AGREE, DONE, GREETING, Intake
+from agrisim.intake.flow import AGREE, DONE, GREETING, Intake, parse_dob
 from agrisim.intake.model import IntakeModel
 from agrisim.journey import paperwork
 from agrisim.journey.runner import ReviewError
@@ -823,6 +824,83 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             request, "apply.html", {"mine": mine, "names": names, "catalogue": catalogue}
         )
 
+    # --- pre-approved offers ---------------------------------------------------------
+
+    async def campaign_run(request: Request, fresh: bool = False) -> dict:
+        """The latest campaign run; one is made when there is none (or on request)."""
+        cached = getattr(request.app.state, "campaign", None)
+        if cached is None or fresh:
+            cached = await campaigns.run(platform_of(request).sim)
+            request.app.state.campaign = cached
+        return cached
+
+    async def offer_for(request: Request, pan: str, dob_text: str) -> dict | None:
+        born = parse_dob(dob_text or "")
+        if born is None:
+            return None
+        try:
+            return campaigns.match(await campaign_run(request), pan, born.isoformat())
+        except Exception:
+            return None  # the bus is down: no offer can be shown, the chat still works
+
+    @app.post("/pre-approved/check")
+    async def preapproved_check(request: Request):
+        """An applicant asks whether the bank has an offer waiting for them."""
+        auth.require_applicant(request)
+        await auth.check_csrf(request)
+        form = await request.form()
+        offer = await offer_for(request, str(form.get("pan") or ""), str(form.get("dob") or ""))
+        if offer is None:
+            return {"found": False, "message": (
+                "There is no pre-approved offer for that PAN and date of birth. Offers go to "
+                "people who already bank with us. You can still apply: it takes about five "
+                "minutes.")}  # fmt: skip
+        return {"found": True, "offer": {k: offer[k] for k in (
+            "offer_id", "name", "product", "product_name", "purpose", "amount",
+            "valid_until", "reasons")}}  # fmt: skip
+
+    @app.get("/campaigns/pre-approval")
+    async def preapproval_page(request: Request, fresh: int = 0):
+        auth.require_underwriter(request)
+        try:
+            run = await campaign_run(request, fresh=bool(fresh))
+        except Exception as exc:
+            return {"problem": f"The campaign could not read core banking: {exc}", "offers": []}
+        cases = await platform_of(request).store.list_cases(limit=1000)
+        taken = {}
+        for case in cases:
+            app_ = case.get("application") or {}
+            pre = app_.get("preapproval") or (app_.get("draft") or {}).get("preapproval") or {}
+            if pre.get("offer_id"):
+                taken[pre["offer_id"]] = {"case_id": case["case_id"], "status": case["status"]}
+        offers = [o | {"taken": taken.get(o["offer_id"])} for o in run["offers"]]
+        return run | {"offers": offers, "taken_up": len(taken)}
+
+    # --- the book, and watching it ------------------------------------------------------
+
+    @app.get("/portfolio")
+    async def portfolio_page(request: Request):
+        auth.require_underwriter(request)
+        platform = platform_of(request)
+        cases = await platform.store.list_cases(limit=1000)
+        try:
+            run = await preapproval_page(request)
+        except Exception:
+            run = None
+        customers = await customers_or_none(request)
+        return portfolio.summarise(cases, campaign=run, customers=customers)
+
+    @app.get("/early-warning")
+    async def early_warning_page(request: Request):
+        """Scan every loan paid out (a few calls each, run side by side) and show the result."""
+        auth.require_underwriter(request)
+        platform = platform_of(request)
+        try:
+            return await early_warning.scan(platform.store, platform.sim)
+        except Exception as exc:
+            return {"problem": f"The scan could not reach the service bus: {exc}", "rows": [],
+                    "loans": 0, "high": 0, "watch": 0}  # fmt: skip
+
     @app.post("/apply/new")
     async def apply_new(request: Request):
         user = auth.require_applicant(request)
@@ -852,7 +930,37 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
                 continue
             if said and (got := intake.remember(draft, key, said)):
                 noted.append(f"{key.replace('sector', 'line of work')} {got}")
+        offer = None
+        if form.get("offer_pan"):
+            offer = await offer_for(request, str(form.get("offer_pan")), str(form.get("offer_dob")))
+        if offer:
+            draft["preapproval"] = {k: offer[k] for k in ("offer_id", "amount", "product")}
+            born = date.fromisoformat(offer["dob"])
+            intake.prefill(draft, {
+                "name": offer["name"], "dob": born.strftime("%d/%m/%Y"),
+                "sector": offer["sector"], "purpose": offer["purpose"],
+                "amount": str(int(offer["amount"])), "product": offer["product"],
+                "pan": offer["pan"], "district": offer["district"] or "",
+            })  # fmt: skip
         await save_draft(request, case_id, draft)
+        if offer:
+            await platform_of(request).store.audit(
+                case_id, "preapproval.used",
+                f"Pre-approved offer {offer['offer_id']} taken up: up to {inr(offer['amount'])}",
+                actor=f"applicant:{user['id']}",
+                detail={"offer_id": offer["offer_id"], "amount": offer["amount"],
+                        "product": offer["product"], "customer_id": offer["customer_id"]},
+            )  # fmt: skip
+            first = offer["name"].split()[0]
+            await bot_says(request, case_id, (
+                f"Namaste {first}. Your pre-approved offer {offer['offer_id']}: the "
+                f"{offer['product_name']}, up to {inr(offer['amount'])}. I have filled in what "
+                "the bank already knows about you; check it under Your answers. A few questions "
+                "are left, then your documents. The credit bureau and land records are checked "
+                "when you send it, with your consent."
+            ), phrase=False)  # fmt: skip
+            await bot_says(request, case_id, intake.question_text(draft))
+            return RedirectResponse(f"/apply/{case_id}", status_code=303)
         await bot_says(request, case_id, GREETING, phrase=False)
         if noted:
             await bot_says(request, case_id, "Noted: " + "; ".join(noted) + ". Before I suggest "
@@ -1525,8 +1633,24 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
     # --- the demo kit: sample applicants and their documents, open to anyone -----------
 
     @app.get("/api/demo-kit")
-    async def demo_kit_list():
-        return {"people": [demo_kit.card(p) for p in demo_kit.PEOPLE]}
+    async def demo_kit_list(request: Request):
+        # Existing customers of the simulated bank who have a pre-approved offer waiting.
+        notes = {"CUST-0001": "Clean: paid out with no person",
+                 "CUST-0004": "Land in a relative's name: goes to an underwriter",
+                 "CUST-0006": "Offered on the bank's own data; a write-off at another lender "
+                              "turns up on the bureau check, so it is declined",
+                 }  # fmt: skip
+        pre = []
+        try:
+            offers = (await campaign_run(request))["offers"]
+            pre = [{"name": o["name"], "pan": o["pan"],
+                    "dob": date.fromisoformat(o["dob"]).strftime("%d/%m/%Y"),
+                    "district": o["district"], "amount": o["amount"],
+                    "product_name": o["product_name"], "note": notes.get(o["customer_id"], "")}
+                   for o in offers if o["customer_id"] in notes]  # fmt: skip
+        except Exception:
+            pass
+        return {"people": [demo_kit.card(p) for p in demo_kit.PEOPLE], "pre_approved": pre}
 
     @app.get("/api/demo-kit/all.zip")
     async def demo_kit_all():

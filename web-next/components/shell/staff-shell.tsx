@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import useSWR from "swr";
-import { BookOpenText, Gauge, Inbox, LayoutDashboard, LogOut, Menu, ScrollText, ServerCog, ShieldCheck, X } from "lucide-react";
+import { BadgeCheck, BookOpenText, CloudRain, PieChart, Gauge, Inbox, LayoutDashboard, LogOut, Menu, ScrollText, ServerCog, ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
 import { Brand, SimulationNote } from "./brand";
 import { signOut, useSession } from "./use-session";
@@ -13,6 +13,9 @@ import { Saathi } from "@/components/assistant/saathi";
 const NAV = [
   { href: "/", label: "Desk", icon: LayoutDashboard },
   { href: "/queue", label: "Needs you", icon: Inbox, count: true },
+  { href: "/portfolio", label: "Portfolio", icon: PieChart },
+  { href: "/pre-approved", label: "Pre-approved offers", icon: BadgeCheck },
+  { href: "/early-warning", label: "Early warning", icon: CloudRain },
   { href: "/rules", label: "Products and rules", icon: ScrollText },
   { href: "/policy", label: "Policy", icon: BookOpenText },
   { href: "/systems", label: "Systems", icon: ServerCog },

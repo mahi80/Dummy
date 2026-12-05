@@ -89,7 +89,7 @@ function PersonCard({ p }: { p: Person }) {
 }
 
 export default function DemoKit() {
-  const { data, error } = useSWR<{ people: Person[] }>("/api/demo-kit", plain);
+  const { data, error } = useSWR<{ people: Person[]; pre_approved?: any[] }>("/api/demo-kit", plain);
   return (
     <div className="min-h-dvh bg-surface">
       <header className="border-b border-line bg-paper">
@@ -124,6 +124,33 @@ export default function DemoKit() {
           ) : data?.people?.map((p) => <PersonCard key={p.id} p={p} />) ??
             Array.from({ length: 6 }, (_, i) => <div key={i} className="h-[560px] animate-pulse rounded-xl bg-paper" />)}
         </div>
+
+        {(data?.pre_approved?.length ?? 0) > 0 && (
+          <section className="mt-12" aria-labelledby="pre-h">
+            <h2 id="pre-h" className="font-display text-2xl font-bold text-ink">Existing customers with a pre-approved offer</h2>
+            <p className="mt-2 max-w-3xl text-muted">
+              These people already bank with the simulated bank. Sign in as an applicant, use &ldquo;Already bank with us?&rdquo; with
+              their PAN and date of birth, and apply with the offer: most answers are filled in from the bank&rsquo;s records.
+              Download their documents from the chat (&ldquo;Dummy copy&rdquo;).
+            </p>
+            <div className="mt-4 overflow-x-auto rounded-xl border border-line bg-paper">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead className="text-left text-xs text-muted"><tr><th className="px-4 py-2">Name</th><th className="px-4 py-2">PAN</th><th className="px-4 py-2">Date of birth</th><th className="px-4 py-2">Offer</th><th className="px-4 py-2">What happens</th></tr></thead>
+                <tbody>
+                  {data!.pre_approved!.map((p) => (
+                    <tr key={p.pan} className="border-t border-line">
+                      <td className="px-4 py-2 font-semibold">{p.name}<span className="block text-xs font-normal text-muted">{p.district}</span></td>
+                      <td className="px-4 py-2 font-mono">{p.pan}</td>
+                      <td className="px-4 py-2 num">{p.dob}</td>
+                      <td className="px-4 py-2 num">Up to ₹{p.amount.toLocaleString("en-IN")}</td>
+                      <td className="px-4 py-2 text-muted">{p.note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
 
         <SimulationNote className="mt-12" />
       </main>

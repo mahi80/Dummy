@@ -5,6 +5,7 @@ import { ArrowRight, ChevronRight, FileText, Info, Plus } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { PreApprovedCheck } from "@/components/pre-approved";
 import { StatusBadge } from "@/components/status";
 import { fetcher, post } from "@/lib/api";
 import { ago, inr, inrShort } from "@/lib/format";
@@ -55,6 +56,8 @@ export default function ApplicantHome() {
         </div>
         <div aria-hidden className="h-2.5 bg-[repeating-linear-gradient(100deg,#e9b308_0_14px,#2f8a52_14px_18px)]" />
       </section>
+
+      <PreApprovedCheck />
 
       <section aria-labelledby="mine-h" className="space-y-4">
         <h2 id="mine-h" className="font-display text-2xl font-bold">Your applications</h2>

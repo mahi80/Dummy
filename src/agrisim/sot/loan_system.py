@@ -26,8 +26,15 @@ class LoanSystem:
         for loan in self.world.booked_loans.values():  # idempotent on the case ID
             if loan["case_id"] == case_id:
                 return loan | {"duplicate": True}
+        # The loan number comes from the case, so it is unique for good: a counter here
+        # would start again whenever the simulated systems restart.
+        suffix = case_id.removeprefix("CASE-") if case_id.startswith("CASE-") else case_id
+        loan_id = f"LN-{suffix}"
+        n = 2
+        while loan_id in self.world.booked_loans:
+            loan_id, n = f"LN-{suffix}-{n}", n + 1
         loan = {
-            "loan_id": f"LN-{len(self.world.booked_loans) + 1:06d}",
+            "loan_id": loan_id,
             "case_id": case_id,
             "customer_id": customer_id,
             "product": product,

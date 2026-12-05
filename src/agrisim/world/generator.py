@@ -301,6 +301,35 @@ def _add_random_farmer(world: World, rng: random.Random, n: int) -> None:
     )
 
 
+# Rabi-season rainfall as a share of the long-period average, and the longest dry spell.
+# Invented: two districts are short of rain this season, so early warnings have
+# something to find.
+SEASON_RAINFALL = {
+    "Sehore": (0.96, 9),
+    "Vidisha": (0.91, 11),
+    "Barabanki": (1.04, 6),
+    "Sitapur": (0.58, 27),
+    "Nashik": (0.88, 12),
+    "Ahilyanagar": (0.64, 23),
+}
+NORMAL_RABI_MM = {"Madhya Pradesh": 62, "Uttar Pradesh": 48, "Maharashtra": 41}
+
+
+def _rainfall(world: World) -> None:
+    for district, (share, dry_spell) in SEASON_RAINFALL.items():
+        normal = NORMAL_RABI_MM[STATE_OF[district]]
+        world.rainfall[district] = {
+            "district": district,
+            "state": STATE_OF[district],
+            "season": f"rabi {world.business_date.year}-{(world.business_date.year + 1) % 100:02d}",
+            "normal_mm": normal,
+            "actual_mm": round(normal * share),
+            "percent_of_normal": round(share * 100),
+            "longest_dry_spell_days": dry_spell,
+            "as_of": world.business_date.isoformat(),
+        }
+
+
 def build_world(
     seed: int = 7, extra_customers: int = 0, business_date: date = BUSINESS_DATE
 ) -> World:
@@ -311,6 +340,7 @@ def build_world(
             world.scale_of_finance[(STATE_OF[district], district, crop)] = int(
                 round(base * factor, -2)
             )
+    _rainfall(world)
     _add_personas(world, rng)
     first = len(world.customers) + 1
     for n in range(first, first + extra_customers):

@@ -39,6 +39,7 @@ from agrisim.sot import (
     KycRegistry,
     LandRecords,
     LoanSystem,
+    Monitoring,
     SotError,
 )
 from agrisim.world.applications import persona_applications, random_application
@@ -65,6 +66,7 @@ CATALOGUE: tuple[Service, ...] = (
         "core banking",
     ),
     Service("cbs.loans.list.v1", "GET", "/cbs/v1/customers/{customer_id}/loans", "core banking"),
+    Service("cbs.campaign.extract.v1", "GET", "/cbs/v1/campaigns/extract", "core banking"),
     Service("cbs.disbursal.create.v1", "POST", "/cbs/v1/disbursals", "core banking", writes=True),
     Service("los.loan.book.v1", "POST", "/los/v1/loans", "loan system", writes=True),
     Service("los.loan.get.v1", "GET", "/los/v1/loans/{loan_id}", "loan system"),
@@ -78,6 +80,14 @@ CATALOGUE: tuple[Service, ...] = (
         "agri.crops.get.v1", "GET", "/agri/v1/crops/{farmer_id}", "crop registry", consent=True
     ),
     Service("agri.scale-of-finance.get.v1", "GET", "/agri/v1/scale-of-finance", "reference data"),
+    Service("agri.weather.get.v1", "GET", "/agri/v1/weather/{district}", "meteorological data"),
+    Service(
+        "agri.crop-health.get.v1",
+        "GET",
+        "/agri/v1/crop-health/{farmer_id}",
+        "satellite crop monitoring",
+        consent=True,
+    ),
     Service("biz.gst.get.v1", "GET", "/biz/v1/gst/{pan}", "GST network", consent=True),
     Service("biz.udyam.get.v1", "GET", "/biz/v1/udyam/{pan}", "Udyam registry"),
 )
@@ -91,6 +101,14 @@ ACL = {
     "mcp:credit-data": "bureau.",
     "mcp:agri-data": "agri.",
     "mcp:business-data": "biz.",
+    # Bank batch jobs are consumers too, each limited to what its job needs.
+    "batch:campaigns": ("cbs.campaign.",),
+    "batch:monitoring": (
+        "cbs.customer.get.",
+        "agri.weather.",
+        "agri.crop-health.",
+        "bureau.report.",
+    ),
 }
 
 
@@ -169,6 +187,7 @@ def create_esb_app(world: World, audit: JsonlLog, faults: FaultPlan | None = Non
     cbs, los = CoreBanking(world), LoanSystem(world)
     kyc, bureau, agri = KycRegistry(world), CreditBureau(world), LandRecords(world)
     biz = BusinessRegistry(world)
+    watch = Monitoring(world)
 
     def bus(service: Service):
         """Checks every call goes through before it reaches a system of truth."""
@@ -323,6 +342,10 @@ def create_esb_app(world: World, audit: JsonlLog, faults: FaultPlan | None = Non
     async def list_loans(request: Request, customer_id: str):
         return _ok(request, cbs.loans(customer_id))
 
+    @route("cbs.campaign.extract.v1")
+    async def campaign_extract(request: Request):
+        return _ok(request, cbs.campaign_extract())
+
     @route("cbs.disbursal.create.v1")
     async def create_disbursal(request: Request, body: DisbursalRequest):
         return _ok(request, cbs.disburse(**body.model_dump()))
@@ -365,6 +388,14 @@ def create_esb_app(world: World, audit: JsonlLog, faults: FaultPlan | None = Non
     @route("agri.scale-of-finance.get.v1")
     async def get_scale_of_finance(request: Request, state: str, district: str, crop: str):
         return _ok(request, agri.scale_of_finance(state, district, crop))
+
+    @route("agri.weather.get.v1")
+    async def get_weather(request: Request, district: str):
+        return _ok(request, watch.rainfall(district))
+
+    @route("agri.crop-health.get.v1")
+    async def get_crop_health(request: Request, farmer_id: str):
+        return _ok(request, watch.crop_health(farmer_id))
 
     # --- business registries ---------------------------------------------------------
 
