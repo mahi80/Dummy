@@ -18,6 +18,16 @@ const CONSENT_TEXT: Record<string, string> = {
 
 const TINT = { green: "bg-leaf-soft text-leaf", soil: "bg-soil-soft text-soil", sky: "bg-sky text-sky-dark", mustard: "bg-mustard-soft text-[#6b4f00]" };
 
+type Difference = { answer: string; label: string; typed: string; document: string; as_read: string | null };
+type Doc = {
+  key: string;
+  label: string;
+  hint: string;
+  doc_id: string | null;
+  read?: [string, string][];
+  differences?: Difference[];
+};
+
 type Q = {
   key: string;
   ask: string;
@@ -27,7 +37,8 @@ type Q = {
   placeholder: string;
   unit: string;
   recommendations?: any[];
-  documents?: { key: string; label: string; hint: string; doc_id: string | null }[];
+  documents?: Doc[];
+  blocked?: boolean;
   consents?: string[];
 };
 
@@ -38,11 +49,15 @@ export function IntakeComposer({
   upload,
   submit,
   busy,
+  remove,
+  takeValue,
 }: {
   id: string;
   q: Q;
   say: (text: string, label?: string) => Promise<void>;
   upload: (kind: string, file: File) => Promise<void>;
+  remove?: (kind: string) => Promise<void>;
+  takeValue?: (key: string, value: string) => Promise<void>;
   submit: () => Promise<void>;
   busy: boolean;
 }) {
@@ -92,12 +107,17 @@ export function IntakeComposer({
         </div>
         <ul className="space-y-2.5">
           {q.documents.map((d) => (
-            <DocRow key={d.key} id={id} doc={d} busy={busy} upload={upload} />
+            <DocRow key={d.key} id={id} doc={d} busy={busy} upload={upload} remove={remove} takeValue={takeValue} />
           ))}
         </ul>
-        <p className="text-xs text-muted">PDF, PNG or JPEG, up to 5 MB. The bank reads each PDF and compares it with what you told it.</p>
-        <Button className="w-full sm:w-auto" disabled={busy} onClick={() => say("__done__")}>
-          {sent === q.documents.length ? "Continue" : "Continue without the rest"}
+        <p className="text-xs text-muted">PDF, PNG or JPEG, up to 5 MB. Each one is read as it arrives and compared with what you told us. Check what was read: if it is wrong, use Edit under Your answers.</p>
+        {q.blocked && (
+          <p role="alert" className="rounded-xl bg-red-soft px-3 py-2 text-sm text-red">
+            A document does not match what you told us. Upload the right one, use the document&rsquo;s value, or remove it before you continue.
+          </p>
+        )}
+        <Button className="w-full sm:w-auto" disabled={busy || q.blocked} onClick={() => say("__done__")}>
+          {sent === 0 ? "Continue without documents" : sent === q.documents.length ? "These are right, continue" : "These are right, continue without the rest"}
         </Button>
       </div>
     );
@@ -186,16 +206,21 @@ function DocRow({
   doc,
   busy,
   upload,
+  remove,
+  takeValue,
 }: {
   id: string;
-  doc: { key: string; label: string; hint: string; doc_id: string | null };
+  doc: Doc;
   busy: boolean;
   upload: (kind: string, file: File) => Promise<void>;
+  remove?: (kind: string) => Promise<void>;
+  takeValue?: (key: string, value: string) => Promise<void>;
 }) {
+  const differs = doc.differences ?? [];
   const input = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
   return (
-    <li className={cn("rounded-xl border p-3.5", doc.doc_id ? "border-leaf/40 bg-leaf-soft/60" : "border-line bg-paper")}>
+    <li className={cn("rounded-xl border p-3.5", differs.length ? "border-red/50 bg-red-soft/40" : doc.doc_id ? "border-leaf/40 bg-leaf-soft/60" : "border-line bg-paper")}>
       <div className="flex items-start gap-3">
         <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", doc.doc_id ? "bg-leaf text-white" : "bg-surface text-muted")}>
           {doc.doc_id ? <Check className="size-4" strokeWidth={3} /> : <FileUp className="size-4" />}
@@ -234,6 +259,37 @@ function DocRow({
           {sending ? "Sending…" : doc.doc_id ? "Replace" : "Upload"}
         </Button>
       </div>
+      {doc.doc_id && (doc.read?.length ?? 0) > 0 && (
+        <div className="mt-2.5 rounded-lg bg-paper/80 px-3 py-2 text-sm">
+          <p className="text-xs font-semibold text-muted">What we read</p>
+          <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5">
+            {doc.read!.map(([k, v]) => (
+              <div key={k} className="flex gap-1.5"><dt className="text-muted">{k}</dt><dd className="font-semibold">{v}</dd></div>
+            ))}
+          </dl>
+        </div>
+      )}
+      {differs.length > 0 && (
+        <div className="mt-2.5 space-y-2 text-sm" role="alert">
+          {differs.map((d) => (
+            <div key={d.label} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-paper px-3 py-2">
+              <span className="text-red">
+                {d.label.replace(/ matches.*| within.*| covers.*/, "")}: you gave <strong>{d.typed}</strong>, the document shows <strong>{d.document}</strong>.
+              </span>
+              {takeValue && d.as_read && (
+                <button type="button" disabled={busy} onClick={() => takeValue(d.answer, d.as_read!)} className="font-semibold text-leaf underline underline-offset-2">
+                  Use the document&rsquo;s value
+                </button>
+              )}
+            </div>
+          ))}
+          {remove && (
+            <button type="button" disabled={busy} onClick={() => remove(doc.key)} className="text-sm font-semibold text-red underline underline-offset-2">
+              Remove this document
+            </button>
+          )}
+        </div>
+      )}
     </li>
   );
 }

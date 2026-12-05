@@ -180,8 +180,36 @@ def test_a_shop_with_steady_sales_is_offered_a_cash_credit_limit(web):
     assert "renewed, or repaid, after 12 months" in said
 
 
-def test_a_passbook_with_fewer_animals_caps_the_dairy_limit_and_asks_again(web):
-    url = _apply(web, "dairy", "BBBPB2222B", faulty=("milk_society_passbook",))
+def test_a_passbook_that_does_not_match_must_be_settled_before_the_application_is_sent(web):
+    answers, _ = CHATS["dairy"]
+    _sign_in(web, answers[0], "applicant")
+    url = web.post("/apply/new").headers["location"]
+    for text in answers:
+        web.post(url + "/say", data={"text": text.format(pan="BBBPB2222B")})
+
+    def send(kind: str, faulty: bool = False) -> dict:
+        pdf = web.get(f"{url}/dummy/{kind}.pdf{'?faulty=1' if faulty else ''}").content
+        web.post(f"{url}/upload/{kind}", files={"file": (f"{kind}.pdf", pdf)})
+        return web.get("/api" + url + "/live").json()
+
+    send("pan_card")
+    send("aadhaar_card")
+    page = send("milk_society_passbook", faulty=True)
+    question = page["question"]
+    passbook = next(d for d in question["documents"] if d["key"] == "milk_society_passbook")
+    assert question["blocked"] and passbook["differences"][0]["typed"] == "8"
+    assert ["Animals", "4"] in passbook["read"]  # what was read is shown to the applicant
+    said = [m["text"] for m in page["thread"] if m.get("who") != "you"]
+    assert "does not match what you told me" in said[-1]
+    # It cannot be sent like this ...
+    web.post(url + "/say", data={"text": DONE})
+    assert web.get("/api" + url + "/live").json()["question"]["key"] == "documents"
+    # ... until the right passbook replaces it.
+    page = send("milk_society_passbook")
+    assert not page["question"]["blocked"]
+    web.post(url + "/say", data={"text": DONE})
+    assert web.get("/api" + url + "/live").json()["question"]["key"] == "consent"
+    web.post(url + "/submit", data={"agree": "1"})
     said = _text(_settle(web, url))
-    assert "milk society passbook does not: animals in milk cover the number" in said
-    assert "Get a dummy copy" in said  # the passbook is asked for again
+    # The journey's own check is clean: no "... passbook does not: animals ..." reason.
+    assert "passbook does not:" not in said and "Here is your offer" in said

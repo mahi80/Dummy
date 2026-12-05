@@ -876,9 +876,9 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
             return
         trail = await platform_of(request).store.audit_trail(case_id)
         bot = [r for r in trail if r["kind"] == "chat.bot"]
-        last = (bot[-1]["detail"] or {}).get("text", "") if bot else ""
-        if item.ask.split("?")[0][:40].lower() in last.lower():
-            return
+        head = item.ask.split("?")[0][:40].lower()
+        if any(head in ((r["detail"] or {}).get("text", "")).lower() for r in bot):
+            return  # asked already; what came after (feedback on an upload, say) is fine
         missed = item.key in ("name", "dob", "gender", "mobile", "email") and bool(bot)
         prefix = "One thing is still missing: " if missed else ""
         await bot_says(request, case_id, prefix + intake.question_text(draft), phrase=False)
@@ -1108,6 +1108,8 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         found = differences(reading.result)
         notes = draft.setdefault("differences", {})
         notes[kind] = found
+        # What was read, so the applicant can see it and say whether it is right.
+        draft.setdefault("read", {})[kind] = reading.result.get("fields") or {}
         if reading.result["result"] == "unreadable":
             return [f"I could not read your {KINDS[kind].label.lower()}; a loan officer will "
                     "check it by eye."]  # fmt: skip
@@ -1116,10 +1118,34 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         lines = [f"{d['label'].split(' matches')[0].split(' within')[0]}: you typed "
                  f"{d['typed']}, the document shows {d['document']}" for d in found]  # fmt: skip
         return [
-            f"Your {KINDS[kind].label.lower()} does not match: " + "; ".join(lines) + ". "
-            'If the document is right, use "Use the document\'s value" under Your answers; '
-            "if your answer is right, upload the correct document."
+            f"Your {KINDS[kind].label.lower()} does not match what you told me: "
+            + "; ".join(lines)
+            + ". Please upload your own, correct document. If the document is right and your "
+            'answer was wrong, use "Use the document\'s value". Or remove it. You can continue '
+            "once this is settled."
         ]
+
+    @app.post("/apply/{case_id}/remove/{kind}")
+    async def apply_remove(request: Request, case_id: str, kind: str):
+        """Take back an uploaded document, with what was read from it."""
+        await auth.check_csrf(request)
+        case = await own_case(request, case_id, write=True)
+        if case["status"] == INTAKE and kind in KINDS:
+            draft = draft_of(case)
+            removed = (draft.get("uploads") or {}).pop(kind, None)
+            for part in ("differences", "read"):
+                (draft.get(part) or {}).pop(kind, None)
+            if removed:
+                await save_draft(request, case_id, draft)
+                await platform_of(request).store.audit(
+                    case_id, "document.removed", f"The applicant removed the {KINDS[kind].label}",
+                    actor=f"applicant:{auth.require_user(request)['id']}",
+                    detail={"kind": kind, "doc_id": removed},
+                )  # fmt: skip
+                await bot_says(request, case_id, f"Removed your {KINDS[kind].label.lower()}.",
+                               phrase=False)  # fmt: skip
+        context = await chat_context(request, case_id)
+        return await render(request, "_chat_live.html", context)
 
     @app.post("/apply/{case_id}/upload/{kind}")
     async def apply_upload(request: Request, case_id: str, kind: str):

@@ -7,10 +7,10 @@ import time
 
 import pytest
 from starlette.testclient import TestClient
+from tests.chat_helpers import answer
 
 from agrisim.documents.pdf import policy_pdf
 from agrisim.documents.policy_texts import POLICY_LIBRARY
-from agrisim.intake.flow import DONE
 from agrisim.web import create_web_app
 from agrisim.web import view as web_view
 
@@ -81,11 +81,12 @@ def apply(
     """Apply by chat as one of the scripted customers, with no uploads."""
     name, pan, district = answer_for(app, client, customer_id)
     url = start_chat(client)
-    for text in (name, "12/03/1985", "male", "9876543210", "farmer@example.com", "crop_farming",
-                 f"seeds and fertiliser for {crop}", amount, "crop-loan", pan, district, crop,
-                 acres, DONE):  # fmt: skip
-        html = say(client, url, text)
-        assert 'class="problem"' not in html, (text, html[-800:])
+    answer(client, url, {
+        "name": name, "dob": "12/03/1985", "gender": "male", "mobile": "9876543210",
+        "email": "farmer@example.com", "sector": "crop_farming",
+        "purpose": f"seeds and fertiliser for {crop}", "amount": amount, "product": "crop-loan",
+        "pan": pan, "district": district, "crop": crop, "acres": acres,
+    })  # fmt: skip
     sent = client.post(url + "/submit", data={"agree": "1"} if agree else {})
     assert sent.status_code == 200
     return url

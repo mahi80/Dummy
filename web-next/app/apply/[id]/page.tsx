@@ -118,6 +118,8 @@ export default function ChatPage({ params }: { params: Promise<{ id: string }> }
                   await act(`upload/${kind}`, f);
                 }}
                 submit={() => act("submit", { agree: "1" })}
+                remove={(kind) => act(`remove/${kind}`, {})}
+                takeValue={(key, value) => act("edit", { key, text: value })}
               />
             </div>
           ) : step === "documents" ? (

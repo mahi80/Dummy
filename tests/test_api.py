@@ -6,9 +6,16 @@ import time
 
 import pytest
 from starlette.testclient import TestClient
+from tests.chat_helpers import answer
 
-from agrisim.intake.flow import AGREE, DONE
+from agrisim.intake.flow import AGREE
 from agrisim.web import create_web_app
+
+KIRANA = {"name": "Ravi Gupta", "dob": "12/03/1985", "gender": "male", "mobile": "9876543210",
+          "email": "farmer@example.com", "sector": "kirana", "purpose": "restock for diwali",
+          "amount": "3 lakh", "product": "kirana-working-capital", "pan": "JJJPJ9999J",
+          "district": "Sehore", "business_name": "Gupta General Store",
+          "monthly_sales": "2.5 lakh"}  # fmt: skip
 
 
 @pytest.fixture
@@ -38,18 +45,11 @@ def test_an_applicant_applies_through_the_api_and_gets_an_offer(client):
     assert client.get("/api/desk").json() == {"redirect": "/apply"}
     assert client.get("/api/queue").json() == {"error": "wrong_role", "redirect": "/apply"}
     case_id = client.post("/api/apply/new", headers=headers).json()["redirect"].split("/")[-1]
-    answers = ("Ravi Gupta", "12/03/1985", "male", "9876543210", "farmer@example.com", "kirana",
-               "restock for diwali", "3 lakh", "kirana-working-capital", "JJJPJ9999J", "Sehore",
-               "Gupta General Store", "2.5 lakh")  # fmt: skip
-    for text in answers:
-        page = client.post(f"/api/apply/{case_id}/say", data={"text": text}, headers=headers).json()
-        assert not page.get("problem"), text
-    assert page["question"]["key"] == "documents" and page["page"] == "chat_live"
-    for kind in ("pan_card", "aadhaar_card", "udyam_certificate"):
-        pdf = client.get(f"/api/apply/{case_id}/dummy/{kind}.pdf").content
-        client.post(f"/api/apply/{case_id}/upload/{kind}", files={"file": (f"{kind}.pdf", pdf)},
-                    headers=headers)  # fmt: skip
-    client.post(f"/api/apply/{case_id}/say", data={"text": DONE}, headers=headers)
+    page = answer(client, f"/apply/{case_id}", KIRANA, headers=headers,
+                  documents=("pan_card", "aadhaar_card", "udyam_certificate"))  # fmt: skip
+    assert page["question"]["key"] == "consent" and page["page"] == "chat_live"
+    # The documents answered what they could: the business name came from the Udyam card.
+    assert dict(page["summary"])["District"] == "Sehore"
     page = client.post(f"/api/apply/{case_id}/submit", data={"agree": "1", "text": AGREE},
                        headers=headers).json()  # fmt: skip
     for _ in range(200):
@@ -135,20 +135,20 @@ def test_an_answer_can_be_corrected_before_submitting_and_the_change_is_recorded
 
 
 def test_an_older_application_missing_a_new_question_asks_it_in_the_chat(client):
-    headers = _sign_in(client, "Saurabh Singh", "applicant")
-    case_id = client.post("/api/apply/new", headers=headers).json()["redirect"].split("/")[-1]
-    for text in ("Saurabh Singh", "12/03/1985", "male", "9876543210", "s@example.com",
-                 "crop_farming", "seeds for wheat", "1.5 lakh", "crop-loan", "ALMPB9855F",
-                 "Sitapur", "wheat", "1"):  # fmt: skip
-        client.post(f"/api/apply/{case_id}/say", data={"text": text}, headers=headers)
-    # As if it had been started before the date of birth was asked: take it away.
     import asyncio
 
+    headers = _sign_in(client, "Saurabh Singh", "applicant")
+    case_id = client.post("/api/apply/new", headers=headers).json()["redirect"].split("/")[-1]
+    # As if started before the date of birth was asked: every answer but that one, and
+    # the date-of-birth question never put in the chat.
     platform = client.app.state.platform
     case = asyncio.run(platform.store.get_case(case_id))
     application = case["application"]
-    application["draft"]["answers"].pop("dob")
-    application["draft"]["answers"].pop("age", None)
+    application["draft"] = {"uploads": {}, "answers": {
+        "name": "Saurabh Singh", "gender": "male", "mobile": "+91-98765-43210",
+        "email": "s@example.com", "sector": "crop_farming", "purpose": "seeds for wheat",
+        "amount": 150000, "product": "crop-loan", "pan": "ALMPB9855F", "district": "Sitapur",
+        "crop": "wheat", "acres": 1.0}}  # fmt: skip
     asyncio.run(platform.store.update_case(case_id, application=application))
     page = client.get(f"/api/apply/{case_id}/live").json()
     assert page["question"]["key"] == "dob"

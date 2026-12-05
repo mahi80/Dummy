@@ -266,22 +266,32 @@ def test_a_tractor_loan_by_chat_goes_straight_through_with_harvest_timed_instalm
         assert expected in page, expected
 
 
-def test_a_quotation_that_does_not_match_is_flagged_and_a_good_one_clears_it(web):
+def test_a_quotation_that_does_not_match_stops_the_applicant_until_it_is_replaced(web):
     _sign_in(web, "Ramesh Patel", "applicant")
-    url = _tractor_application(web, faulty_quote=True)
-    html = _settle(web, url)
-    assert "dealer quotation does not: price within 5% of the application" in html
-    assert "Dealer quotation" in html and 'type="file"' in html  # asked for again
+    url = web.post("/apply/new").headers["location"]
+    for text in ("Ramesh Patel", "12/03/1985", "male", "9876543210", "farmer@example.com",
+                 "crop_farming", "buy a tractor", "6 lakh", "tractor-loan", "BBBPB2222B",
+                 "Sehore", "Mahindra 575 DI", "780000", "6"):  # fmt: skip
+        web.post(url + "/say", data={"text": text})
+    for kind in ("pan_card", "aadhaar_card", "land_record"):
+        pdf = web.get(f"{url}/dummy/{kind}.pdf").content
+        web.post(f"{url}/upload/{kind}", files={"file": (f"{kind}.pdf", pdf)})
+    bad = web.get(f"{url}/dummy/tractor_quotation.pdf?faulty=1").content
+    web.post(f"{url}/upload/tractor_quotation", files={"file": ("quote.pdf", bad)})
+    page = web.get("/api" + url + "/live").json()
+    quote = next(d for d in page["question"]["documents"] if d["key"] == "tractor_quotation")
+    assert page["question"]["blocked"] and quote["differences"][0]["answer"] == "asset_price"
+    web.post(url + "/say", data={"text": DONE})
+    assert web.get("/api" + url + "/live").json()["question"]["key"] == "documents"
 
-    _sign_in(web, "Asha Rao", "underwriter")
-    page = web.get(url.replace("/apply/", "/cases/")).text
-    assert "Does not match" in page and "QUOTATION_MISMATCH" in page
-
-    _sign_in(web, "Ramesh Patel", "applicant")
+    # Removing it settles it too; then the right one goes up and the file is clean.
+    web.post(f"{url}/remove/tractor_quotation")
+    assert not web.get("/api" + url + "/live").json()["question"]["blocked"]
     good = web.get(f"{url}/dummy/tractor_quotation.pdf").content
-    web.post(url + "/documents", files={"file_tractor_quotation": ("quote.pdf", good)})
-    html = _settle(web, url)
-    assert "Here is your offer" in html, "the matching quotation clears the only referral"
+    web.post(f"{url}/upload/tractor_quotation", files={"file": ("quote.pdf", good)})
+    assert "Check and send" in web.post(url + "/say", data={"text": DONE}).text
+    web.post(url + "/submit", data={"agree": "1"})
+    assert "Here is your offer" in _settle(web, url)
 
 
 def test_applicants_see_only_their_own_applications_and_underwriters_only_read_the_chat(web):

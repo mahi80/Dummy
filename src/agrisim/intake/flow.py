@@ -33,6 +33,23 @@ DONE = "__done__"
 AGREE = "__agree__"
 MIN_AMOUNT, MAX_AMOUNT = 5_000, 50_000_000
 PERSONAL = ("name", "dob", "gender", "mobile", "email")  # a lead once all are in
+
+FIELD_LABELS = {"name": "Name", "pan": "PAN", "dob": "Born", "aadhaar": "Aadhaar",
+                "district": "District", "owner": "Owner", "area": "Acres", "survey": "Survey no",
+                "buyer": "Buyer", "model": "Model", "price": "Price", "dealer": "Dealer",
+                "legal_name": "Legal name", "gstin": "GSTIN", "turnover": "Turnover",
+                "enterprise": "Enterprise", "udyam": "Udyam no", "category": "Category",
+                "member": "Member", "society": "Society", "animals": "Animals",
+                "paid": "Paid"}  # fmt: skip
+
+
+def unresolved(draft: dict) -> list[str]:
+    """Differences between an uploaded document and the answers, not yet settled."""
+    return [f"your {d['document_label'].lower()} shows {d['document']} where you gave "
+            f"{d['typed']} ({d['label'].lower()})"
+            for found in (draft.get("differences") or {}).values() for d in found]  # fmt: skip
+
+
 GENDERS = [("female", "Female"), ("male", "Male"), ("other", "Other")]
 MIN_AGE, MAX_AGE = 18, 75
 MONTHS = {m: i for i, m in enumerate(
@@ -253,6 +270,8 @@ class Intake:
                 options = [(o, o.capitalize()) for o in spec.get("options", [])]
                 out.append(Field(spec["key"], spec["ask"], kind, options, spec.get("min"),
                                  spec.get("max"), spec.get("unit", "")))  # fmt: skip
+            # Documents come once the loan and the figures it rests on are known, so each
+            # one is checked against what was said (acres, price, turnover, animals...).
             docs = offering.get("upfront_documents", [])
             labels = ", ".join(KINDS[d].label.lower() for d in docs if d in KINDS)
             out.append(
@@ -286,11 +305,16 @@ class Intake:
                 shown["ask"] = "I have no loan for that yet. Please choose another line of work."
         if item.key == "documents":
             offering = self.offering(draft) or {}
+            read = draft.get("read") or {}
+            differs = draft.get("differences") or {}
             shown["documents"] = [
                 {"key": d, "label": KINDS[d].label, "hint": KINDS[d].hint,
-                 "doc_id": (draft.get("uploads") or {}).get(d)}
+                 "doc_id": (draft.get("uploads") or {}).get(d),
+                 "read": [[FIELD_LABELS.get(k, k), str(v)] for k, v in (read.get(d) or {}).items()],
+                 "differences": differs.get(d) or []}
                 for d in offering.get("upfront_documents", []) if d in KINDS
             ]  # fmt: skip
+            shown["blocked"] = bool(unresolved(draft))
         if item.key == "consent":
             shown["consents"] = (self.offering(draft) or {}).get("consents", [])
         return shown
@@ -369,6 +393,15 @@ class Intake:
         if item is None or item.kind in ("documents", "consent"):
             if text.strip() == DONE and item and item.kind == "documents":
                 uploads = draft.get("uploads") or {}
+                blocking = unresolved(draft)
+                if blocking:
+                    # A document that is not the applicant's, or that disagrees with what
+                    # they typed, is settled here: it never reaches the underwriter unseen.
+                    out["problem"] = (
+                        "Before you continue: " + "; ".join(blocking) + ". Upload the right "
+                        "document, use the document's value if it is right, or remove it."
+                    )
+                    return out
                 draft["answers"]["documents"] = sorted(uploads)
                 wanted = (self.offering(draft) or {}).get("upfront_documents", [])
                 missing = [KINDS[d].label for d in wanted if d in KINDS and d not in uploads]
@@ -487,8 +520,8 @@ class Intake:
                 "mobile": a["mobile"],
                 "email": a.get("email"),
                 "pan": a["pan"],
-                "district": a["district"],
-                "state": STATE_OF.get(a["district"]),
+                "district": a.get("district"),
+                "state": STATE_OF.get(a.get("district") or ""),
                 "sector": a["sector"],
             },
         }

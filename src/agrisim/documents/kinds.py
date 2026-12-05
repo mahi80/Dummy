@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from agrisim.money import inr
@@ -37,7 +38,7 @@ KINDS: dict[str, Kind] = {
             "pan": ("Permanent Account Number", "PAN"),
             "dob": ("Date of birth", "DOB"),
         },
-        ("name", "pan"),
+        ("name", "pan", "dob"),
     ),
     "aadhaar_card": Kind(
         "aadhaar_card",
@@ -175,9 +176,26 @@ _NAMES = {"name", "owner", "buyer", "member", "legal_name", "enterprise", "model
 # Which of the applicant's answers each comparison is about, so a difference can be
 # shown beside that answer and corrected.
 ANSWER_OF = {"name": "name", "owner": "name", "buyer": "name", "member": "name",
-             "pan": "pan", "legal_name": "business_name", "enterprise": "business_name",
+             "pan": "pan", "dob": "dob", "legal_name": "business_name",
+             "enterprise": "business_name",
              "turnover": "annual_turnover", "animals": "units", "area": "acres",
              "price": "asset_price", "model": "asset_model"}  # fmt: skip
+
+
+def _as_date(value: Any) -> date | None:
+    """A date from 30/01/1976, 30-01-1976 or 1976-01-30."""
+    text = str(value or "").strip()
+    for pattern, order in ((r"(\d{4})-(\d{1,2})-(\d{1,2})", "ymd"),
+                           (r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", "dmy")):  # fmt: skip
+        m = re.search(pattern, text)
+        if m:
+            a, b, c = (int(g) for g in m.groups())
+            y, mo, d = (a, b, c) if order == "ymd" else (c, b, a)
+            try:
+                return date(y, mo, d)
+            except ValueError:
+                return None
+    return None
 
 
 def plausible(extracted: dict[str, Any] | None, kind: Kind) -> dict[str, str]:
@@ -281,6 +299,15 @@ def check(
                 applicant.get("pan"),
                 seen or None,
                 None if not seen else seen == applicant.get("pan"),
+            )
+        elif check_key == "dob":
+            seen = _as_date(fields.get("dob"))
+            typed = _as_date(applicant.get("dob"))
+            add(
+                "Date of birth matches the application",
+                typed.strftime("%d/%m/%Y") if typed else None,
+                seen.strftime("%d/%m/%Y") if seen else fields.get("dob"),
+                None if not seen or not typed else seen == typed,
             )
         elif check_key in ("legal_name", "enterprise"):
             seen = fields.get(check_key)
