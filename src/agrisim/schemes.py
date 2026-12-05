@@ -164,6 +164,10 @@ def apply(rule_set: dict, scheme: dict | None) -> dict:
 # --- suggestions from the data ---------------------------------------------------------
 
 
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
 def suggest(*, rainfall: list[dict], portfolio: dict, campaign: dict | None,
             existing: list[dict]) -> list[dict]:  # fmt: skip
     """Schemes worth considering, each with the facts behind it.
@@ -195,7 +199,8 @@ def suggest(*, rainfall: list[dict], portfolio: dict, campaign: dict | None,
                 f"Rainfall in {district} is {rain['percent_of_normal']}% of normal this "
                 f"{rain['season']} season, with a dry spell of "
                 f"{rain['longest_dry_spell_days']} days",
-                f"{book['loans']} loans paid out there, {inr(book['amount'])} in all",
+                f"{book['loans']} loan{'' if book['loans'] == 1 else 's'} paid out there, "
+                f"{inr(book['amount'])} in all",
             ],
             "why": (f"Farmers in {district} face a weak rabi crop. Cheaper credit with crop "
                     "insurance as a condition keeps them sowing and protects the bank if the "
@@ -221,7 +226,7 @@ def suggest(*, rainfall: list[dict], portfolio: dict, campaign: dict | None,
             "facts": [
                 f"{len(open_offers)} customers in {district} have a pre-approved offer "
                 f"they have not taken up, worth up to {inr(sum(o['amount'] for o in open_offers))}",
-                f"{lent.get(district, {'loans': 0})['loans']} loans paid out there so far",
+                f"{_count(lent.get(district, {'loans': 0})['loans'], 'loan')} paid out there so far",
             ],
             "why": (f"Many customers in {district} qualify but have not applied. Waiving the "
                     "processing fee for a few weeks gives the branch a reason to call them."),
