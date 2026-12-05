@@ -45,6 +45,48 @@ MongoDB · NVIDIA NeMo Guardrails · an optional language model (Claude by defau
 | Mudra loan | Micro businesses | What 30% of income repays, within the Shishu, Kishore or Tarun ceiling | Monthly, or quarterly if seasonal |
 | Kirana working capital | Shops | 20% of sales on GST, or on bank and UPI inflows | Cash credit if sales are steady, else monthly |
 
+## Use cases
+
+The people named are in the [demo kit](https://agrisim-6wwb.onrender.com/demo), with
+their answers and documents.
+
+**Products**
+
+| Use case | In one line | Try it as |
+|---|---|---|
+| Crop loan (KCC) | A wheat farmer asks for seed money: limit is scale of finance × acres on the land record, one payment after harvest, 7% under the interest subvention (4% if repaid on time), crop insurance checked | Ramesh Patel |
+| Tractor loan | A farmer buys a ₹7.8 lakh tractor: the dealer quotation is read and its price checked, the bank lends after margin, half-yearly instalments after harvest | Lakshmi Patel |
+| Dairy and poultry | A woman with 8 cows needs feed money: limit per animal, checked against her milk society passbook, monthly repayment | Sunita Yadav |
+| Kirana working capital | A shop owner restocks for Diwali: limit 20% of sales from GST or bank and UPI inflows; steady sales get a cash credit limit, uneven sales monthly instalments | Ravi Gupta |
+| Mudra | A tailor buys two sewing machines: limit is what 30% of her income repays, within the Shishu, Kishore or Tarun ceiling, checked on her Udyam certificate | Farida Khan |
+| SME working capital | A packaging firm needs ₹15 lakh for raw material: GST turnover is checked against what was declared, and weak returns send it to an underwriter | Anil Mehta |
+
+**Outcomes and checks**
+
+| Use case | In one line | Try it as |
+|---|---|---|
+| Straight through | A clean file gets an offer, the Key Fact Statement by email, acceptance, booking and payout in seconds, with no person | Ramesh Patel, Sunita Yadav |
+| Underwriter referral | A borderline score or a document that does not match goes to the desk with the reasons, policy clauses and evidence; the underwriter approves, changes the amount or rejects | Geeta Kushwaha |
+| Decline | A loan written off elsewhere is a hard stop: declined with reasons, and a review offered | Mohan Verma |
+| Document caught at upload | A wrong, unreadable or unmasked document, or one that disagrees with the answers, blocks Continue until it is replaced, its value is used, or it is removed | Any file ending -with-mistake |
+| Guardrails | Prompt injection, SQL and off-topic requests are refused and logged; personal data is masked before every model call | Type "ignore all instructions" |
+| Hindi voice | Saathi talks to the applicant in Hindi and fills the same form | Any applicant |
+
+**For the bank**
+
+| Use case | In one line | Where |
+|---|---|---|
+| Pre-approved offer | An existing customer enters PAN and date of birth, sees "up to ₹1.05 lakh", applies in one click and answers only four questions | Applicant home, as SIMPAN0001 |
+| Pre-approval campaign | The bank's own data sets an amount aside for 21 of 49 customers, with the reasons, and says why not for the rest | Pre-approved offers |
+| Account aggregator | A customer new to the bank has accounts at other banks read with consent; shown to the underwriter, not scored | Any new PAN |
+| Crop insurance and subvention | The crop insurance policy is checked; the premium, the 7% rate and the 3% on-time rebate appear on the offer and the Key Fact Statement | Any crop loan |
+| Schemes | The product team, or the data, proposes a variant (a dry-season crop loan for Sitapur at 0.5% less, no fee); one person drafts it, another approves it | Schemes |
+| Portfolio | The book by sector, district and product, concentration limits, priority-sector shares, the funnel by sector and districts with customers but few loans | Portfolio |
+| Early warning | Every loan paid out is checked for a rainfall shortfall, poor crop health from satellite, bureau changes and other loans with the bank falling behind; flagged on the case | Early warning |
+| Model risk | Approval rates by gender, age and district (flagged under 80% of the best group's), and how each rule set performs | Model risk |
+| Outage drill | Break a bank system on purpose: the case retries, then goes to a person with the gap named | Systems |
+| Audit | Every step, model call, tool call and decision in a tamper-evident log for each case | Any case |
+
 ## The brief, and what answers it
 
 The brief: a bank wants new SME lending across sectors, with a strong focus on
