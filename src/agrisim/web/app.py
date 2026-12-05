@@ -839,8 +839,17 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         # my kirana shop"), is kept now and shown in the form; it is not asked again.
         form = await request.form()
         noted = []
+        guard: Guard = request.app.state.guard
         for key in ("sector", "purpose", "amount"):
             said = re.sub(r"\s+", " ", str(form.get(key) or "")).strip()[:300]
+            if said and not (await guard.screen(said)).ok:
+                continue  # never kept: the guardrails refuse it, as they would in the chat
+            if (
+                said
+                and key == "purpose"
+                and not (await guard.on_topic(vault_for(draft.get("answers")).mask(said))).ok
+            ):
+                continue
             if said and (got := intake.remember(draft, key, said)):
                 noted.append(f"{key.replace('sector', 'line of work')} {got}")
         await save_draft(request, case_id, draft)
@@ -851,12 +860,39 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         await bot_says(request, case_id, intake.question_text(draft))
         return RedirectResponse(f"/apply/{case_id}", status_code=303)
 
+    async def ask_again_if_unseen(request: Request, case_id: str) -> None:
+        """Make sure the open question is in the chat.
+
+        An application started before a question was added (date of birth and gender
+        came later) jumps back to it; without this the chat would still show the last
+        question asked and the answer box would wait for something nobody asked.
+        """
+        case = await platform_of(request).store.get_case(case_id)
+        if not case or case["status"] != INTAKE:
+            return
+        intake, draft = await intake_for(request), draft_of(case)
+        item = intake.next_field(draft)
+        if item is None:
+            return
+        trail = await platform_of(request).store.audit_trail(case_id)
+        bot = [r for r in trail if r["kind"] == "chat.bot"]
+        last = (bot[-1]["detail"] or {}).get("text", "") if bot else ""
+        if item.ask.split("?")[0][:40].lower() in last.lower():
+            return
+        missed = item.key in ("name", "dob", "gender", "mobile", "email") and bool(bot)
+        prefix = "One thing is still missing: " if missed else ""
+        await bot_says(request, case_id, prefix + intake.question_text(draft), phrase=False)
+
     @app.get("/apply/{case_id}")
     async def apply_chat(request: Request, case_id: str):
+        await own_case(request, case_id)
+        await ask_again_if_unseen(request, case_id)
         return await render(request, "chat.html", await chat_context(request, case_id))
 
     @app.get("/apply/{case_id}/live")
     async def apply_live(request: Request, case_id: str):
+        await own_case(request, case_id)
+        await ask_again_if_unseen(request, case_id)
         return await render(request, "_chat_live.html", await chat_context(request, case_id))
 
     async def answer_question(request: Request, case: dict, question: str) -> None:

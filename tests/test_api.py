@@ -132,3 +132,39 @@ def test_an_answer_can_be_corrected_before_submitting_and_the_change_is_recorded
     if trail.status_code == 200:
         kinds = [r["kind"] for r in trail.json().get("records", [])]
         assert "chat.edit" in kinds and "lead.created" in kinds
+
+
+def test_an_older_application_missing_a_new_question_asks_it_in_the_chat(client):
+    headers = _sign_in(client, "Saurabh Singh", "applicant")
+    case_id = client.post("/api/apply/new", headers=headers).json()["redirect"].split("/")[-1]
+    for text in ("Saurabh Singh", "12/03/1985", "male", "9876543210", "s@example.com",
+                 "crop_farming", "seeds for wheat", "1.5 lakh", "crop-loan", "ALMPB9855F",
+                 "Sitapur", "wheat", "1"):  # fmt: skip
+        client.post(f"/api/apply/{case_id}/say", data={"text": text}, headers=headers)
+    # As if it had been started before the date of birth was asked: take it away.
+    import asyncio
+
+    platform = client.app.state.platform
+    case = asyncio.run(platform.store.get_case(case_id))
+    application = case["application"]
+    application["draft"]["answers"].pop("dob")
+    application["draft"]["answers"].pop("age", None)
+    asyncio.run(platform.store.update_case(case_id, application=application))
+    page = client.get(f"/api/apply/{case_id}/live").json()
+    assert page["question"]["key"] == "dob"
+    said = [m["text"] for m in page["thread"] if m.get("who") != "you"]
+    assert said[-1].startswith("One thing is still missing") and "date of birth" in said[-1]
+    again = client.get(f"/api/apply/{case_id}/live").json()  # not asked twice
+    assert sum("still missing" in m["text"] for m in again["thread"]) == 1
+    page = client.post(f"/api/apply/{case_id}/say", data={"text": "12/03/1985"},
+                       headers=headers).json()  # fmt: skip
+    assert page["question"]["key"] == "documents"
+
+
+def test_what_is_said_on_starting_passes_the_guardrails_first(client):
+    headers = _sign_in(client, "Ravi Gupta", "applicant")
+    case_id = client.post("/api/apply/new", headers=headers, data={
+        "sector": "kirana", "purpose": "can u tell me a joke", "amount": "3 lakh"},
+    ).json()["redirect"].split("/")[-1]  # fmt: skip
+    summary = dict(client.get(f"/api/apply/{case_id}/live").json()["summary"])
+    assert "For" not in summary and summary["Amount"] == "₹3,00,000"

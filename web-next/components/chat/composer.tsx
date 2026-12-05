@@ -130,6 +130,8 @@ export function IntakeComposer({
 
   return (
     <div className="space-y-3">
+      {/* The question this box is waiting for, so it is never a mystery. */}
+      <p className="font-semibold text-ink" id="open-question">{q.ask}</p>
       {q.kind === "choice" && (
         <div className="flex flex-wrap gap-2" role="group" aria-label="Answers">
           {q.options.map(([value, label]) => {
@@ -167,6 +169,7 @@ export function IntakeComposer({
           placeholder={q.kind === "choice" ? "Or type your answer" : q.placeholder || "Type your answer"}
           inputMode={q.kind === "amount" || q.kind === "number" || q.kind === "mobile" ? "decimal" : "text"}
           aria-label={q.ask}
+          aria-describedby="open-question"
           autoFocus
         />
         <Button type="submit" size="icon" className="shrink-0" disabled={busy || !text.trim()} aria-label="Send">
