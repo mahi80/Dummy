@@ -26,7 +26,7 @@ Sign in with any Google account, as an applicant (*I want a loan*) or as an unde
 The [demo kit](https://agrisim-6wwb.onrender.com/demo) has sample applicants, every answer
 the chat asks for, and their documents.
 
-[![Watch the three-minute walkthrough](docs/walkthrough-poster.jpg)](docs/walkthrough.mp4)
+https://github.com/user-attachments/assets/5dba7c32-b185-4c63-800a-9d06c9b5b73f
 
 *Three minutes, with sound. Script: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).*
 
