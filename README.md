@@ -66,9 +66,30 @@ Paths in the last column are under `src/agrisim/`.
 | A greenfield platform | A stack of its own: a Next.js app, a FastAPI JSON API, LangGraph journey, PostgreSQL with pgvector, MongoDB for rules, files for PDFs, all in Docker Compose. | `docker-compose.yml` |
 | Connecting to the bank and outside sources | The journey reaches every system through MCP servers, and they reach it only through an enterprise service bus with a catalogue, an access list per caller and consent headers. Replacing a simulated system with a real adapter behind the bus changes nothing above it. | `mcp_servers/`, `esb/app.py` |
 
-Not covered yet: real bank and bureau integrations, a credit model trained on
-data (the scorecard is a plain points table), account aggregator consent, and
-loan monitoring after disbursal.
+## What is not built
+
+This is a simulation. Putting it in front of the public, or connecting it to a real
+bank, would need the following, none of which is here.
+
+| Area | Not built | What a bank would use |
+|---|---|---|
+| Edge protection | Web application firewall, DDoS protection, bot and abuse protection, CAPTCHA | A WAF (for example Azure Front Door, AWS WAF, Cloudflare, Akamai) in front of the app |
+| API management | An API gateway with keys, quotas, rate limits, versioning and a developer portal; the API is reached directly | APIM (Azure API Management, Apigee, Kong, AWS API Gateway) |
+| Network | Private networking, network segmentation, a DMZ, mutual TLS between services; services talk over a plain Docker network | VNets or VPCs, private endpoints, a service mesh |
+| Identity for staff | Single sign-on with the bank's directory, MFA, fine-grained roles, maker-checker on approvals; there are two roles and a list of emails | Entra ID, Okta or the bank's IAM, with PAM for administrators |
+| Secrets and keys | A vault and HSM-backed keys; secrets come from environment variables | Azure Key Vault, AWS KMS or HashiCorp Vault, with rotation |
+| Data protection | Field-level encryption, tokenised PAN and Aadhaar, retention and deletion schedules, DPDP Act consent management | Encryption at rest and in use, a consent manager, data-retention jobs |
+| Security assurance | Penetration testing, VAPT, a CERT-In audit, threat modelling, dependency and container scanning beyond the tests | The bank's security review before go-live |
+| Monitoring | Central logs, SIEM, metrics, tracing, alerts and on-call; logs go to the console | SIEM (Sentinel, Splunk), OpenTelemetry, dashboards and alerts |
+| Resilience | High availability, backups, disaster recovery, load and soak testing; one instance of each service | Multi-zone deployment, tested backups and DR, load tests |
+| Real integrations | Real core banking, loan system, CKYC, credit bureau, land records, GSTN and Udyam; all are simulated | Adapters behind the service bus, which leaves the journey unchanged |
+| Customer verification | Mobile OTP, email verification, Aadhaar e-KYC, video KYC; any 10-digit mobile works | UIDAI e-KYC, video KYC, OTP service |
+| Credit and lending | A credit model trained on data (the scorecard is a points table), account aggregator consent, e-sign and e-stamp, collections and monitoring after payout | Model governance, AA framework, e-sign, loan servicing |
+| Regulatory sign-off | RBI digital lending rules checked by compliance, grievance redressal officer, outsourcing and cloud approvals | The bank's compliance and legal review |
+
+What is built for these concerns is described in
+[docs/AGENT_CONTROLS.md](docs/AGENT_CONTROLS.md): guardrails, PII masking, consent per
+data type, read-only tools for agents, and a hash-chained audit log.
 
 ## Architecture
 
