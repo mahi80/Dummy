@@ -18,7 +18,11 @@ export async function session(force = false): Promise<Session> {
 
 async function handle(res: Response) {
   const type = res.headers.get("content-type") ?? "";
-  const body = type.includes("application/json") ? await res.json() : {};
+  const body: Record<string, any> = type.includes("application/json") ? await res.json() : {};
+  if (res.status === 403 && !type.includes("application/json")) {
+    // Blocked at the host's edge (its firewall), before reaching the app.
+    body.message = "That message was blocked for safety before it reached us. Please say it in other words.";
+  }
   if (res.status === 401) {
     const here = window.location.pathname + window.location.search;
     window.location.href = `/login?next=${encodeURIComponent(here)}`;

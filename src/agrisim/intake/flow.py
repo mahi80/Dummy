@@ -400,7 +400,9 @@ class Intake:
                     # A document that is not the applicant's, or that disagrees with what
                     # they typed, is settled here: it never reaches the underwriter unseen.
                     out["problem"] = (
-                        "Before you continue: " + "; ".join(blocking) + ". Upload the right "
+                        "Before you continue: "
+                        + "; ".join(b.rstrip(".") for b in blocking)
+                        + ". Upload the right "
                         "document, use the document's value if it is right, or remove it."
                     )
                     return out

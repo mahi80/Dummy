@@ -192,3 +192,15 @@ async def test_mail_goes_through_brevo_when_a_key_is_set(settings, monkeypatch):
     s = dataclasses.replace(settings, brevo_api_key="k", mail_from="bank@example.com")
     sent = await mail.Mailer(s).send("a@example.com", "KFS", "Hello", [("kfs.pdf", b"%PDF")])
     assert sent.ok and seen["key"] == "k" and b"kfs.pdf" in seen["body"]
+
+
+@pytest.mark.anyio
+async def test_a_brevo_key_pasted_with_other_text_is_named_not_crashed(settings):
+    import dataclasses
+
+    from agrisim import mail
+
+    s = dataclasses.replace(settings, brevo_api_key="xkeysib-abc → copied",
+                            mail_from="bank@example.com")  # fmt: skip
+    sent = await mail.Mailer(s).send("a@example.com", "KFS", "Hello", [])
+    assert not sent.ok and "only the key" in sent.detail

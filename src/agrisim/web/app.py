@@ -1119,7 +1119,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
                     "check it by eye."]  # fmt: skip
         if not found:
             return [f"Your {KINDS[kind].label.lower()} matches what you told me."]
-        lines = [f"{d['label'].split(' matches')[0].split(' within')[0]}: you typed "
+        lines = [f"{re.split(r' (?:matches|within|covers) ', d['label'])[0]}: you typed "
                  f"{d['typed']}, the document shows {d['document']}" for d in found]  # fmt: skip
         return [
             f"Your {KINDS[kind].label.lower()} does not match what you told me: "

@@ -48,7 +48,7 @@ class Mailer:
         self.user = settings.smtp_user
         self.password = settings.smtp_password
         self.sender = settings.mail_from or settings.smtp_user
-        self.brevo_key = settings.brevo_api_key
+        self.brevo_key = (settings.brevo_api_key or "").strip() or None
 
     @property
     def via(self) -> str | None:
@@ -112,7 +112,11 @@ class Mailer:
                 {"name": name, "content": base64.b64encode(data).decode()}
                 for name, data in attachments
             ]
-        headers = {"api-key": self.brevo_key or "", "accept": "application/json"}
+        key = self.brevo_key or ""
+        if not key.isascii() or any(c.isspace() for c in key):
+            return Sent(False, "AGRISIM_BREVO_API_KEY holds more than a key (spaces or other "
+                        "characters): paste only the key, which starts xkeysib-")  # fmt: skip
+        headers = {"api-key": key, "accept": "application/json"}
         try:
             async with httpx.AsyncClient(timeout=30) as client:
                 reply = await client.post(BREVO_URL, json=payload, headers=headers)
