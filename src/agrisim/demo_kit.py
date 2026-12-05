@@ -17,6 +17,9 @@ from typing import Any
 from agrisim.documents import dummy
 from agrisim.documents.kinds import KINDS
 
+# A crop farmer may switch to a tractor loan in the chat; this quotation is ready for that.
+TRACTOR = {"tractor_quotation": {"asset_model": "Swaraj 744 FE", "asset_price": 750_000}}
+
 PEOPLE: list[dict[str, Any]] = [
     {"id": "ramesh-crop", "product": "crop-loan", "product_name": "Kisan Credit Card crop loan",
      "outcome": "Approved straight away",
@@ -24,6 +27,7 @@ PEOPLE: list[dict[str, Any]] = [
      "email": "ramesh.patel@example.com", "pan": "BBBPB2222B", "district": "Sehore",
      "sector": "Crop farming", "purpose": "Seeds and fertiliser for wheat", "amount": 100_000,
      "extra": {"crop": "wheat", "acres": 4},
+     "also": TRACTOR,
      "documents": ["pan_card", "aadhaar_card", "land_record"]},
     {"id": "lakshmi-tractor", "product": "tractor-loan",
      "product_name": "Tractor and farm equipment loan", "outcome": "Approved straight away",
@@ -70,6 +74,7 @@ PEOPLE: list[dict[str, Any]] = [
      "email": "geeta.kushwaha@example.com", "pan": "CCCPC3333C", "district": "Sehore",
      "sector": "Crop farming", "purpose": "Seeds and fertiliser for soybean", "amount": 80_000,
      "extra": {"crop": "soybean", "acres": 3},
+     "also": TRACTOR,
      "documents": ["pan_card", "aadhaar_card", "land_record"]},
     {"id": "mohan-declined", "product": "crop-loan",
      "product_name": "Kisan Credit Card crop loan",
@@ -78,6 +83,7 @@ PEOPLE: list[dict[str, Any]] = [
      "email": "mohan.verma@example.com", "pan": "GGGPG7777G", "district": "Sehore",
      "sector": "Crop farming", "purpose": "Seeds for gram", "amount": 120_000,
      "extra": {"crop": "gram", "acres": 5},
+     "also": TRACTOR,
      "documents": ["pan_card", "aadhaar_card", "land_record"]},
 ]  # fmt: skip
 
@@ -123,22 +129,36 @@ def card(person: dict) -> dict:
         "answers": answers,
         "documents": [
             {"kind": k, "label": KINDS[k].label if k in KINDS else k} for k in person["documents"]
+        ]
+        + [
+            {
+                "kind": k,
+                "label": f"{KINDS[k].label} (only if you choose a tractor loan: "
+                f"model {v['asset_model']}, price {v['asset_price']:,})",
+            }
+            for k, v in (person.get("also") or {}).items()
         ],  # fmt: skip
     }
 
 
-def application(person: dict) -> dict:
+def application(person: dict, kind: str | None = None) -> dict:
     """The application the person's answers make, for drawing their documents."""
     return {
         "product": person["product"],
         "requested_amount": person["amount"],
         "applicant": {k: person[k] for k in ("name", "dob", "gender", "pan", "district")},
         **person["extra"],
+        **((person.get("also") or {}).get(kind) or {}),
     }
 
 
+def kinds_of(person: dict) -> list[str]:
+    """Every document the kit holds for a person, the optional ones last."""
+    return [*person["documents"], *(person.get("also") or {})]
+
+
 def document(person: dict, kind: str, *, faulty: bool = False) -> bytes:
-    return dummy.make(kind, application(person), faulty=faulty)
+    return dummy.make(kind, application(person, kind), faulty=faulty)
 
 
 def _filename(person: dict, kind: str, faulty: bool) -> str:
@@ -170,6 +190,9 @@ person, PAN or record.
    Use your own email if you want the loan documents emailed to you.
 3. When it asks for documents, upload the PDFs from that person's folder.
    A file ending -with-mistake has one detail changed, so its check fails on purpose.
+4. The crop farmers also have a dealer quotation, for when you choose a tractor loan
+   instead: answer the tractor questions with the model and price printed on it.
+   Inside the chat, each document also has a "Dummy copy" made from your own answers.
 """
 
 
@@ -179,7 +202,7 @@ def zip_for(people: list[dict]) -> bytes:
         z.writestr("README.txt", README)
         z.writestr("people.csv", _sheet(people))
         for person in people:
-            for kind in person["documents"]:
+            for kind in kinds_of(person):
                 for faulty in (False, True):
                     data = document(person, kind, faulty=faulty)
                     z.writestr(_filename(person, kind, faulty), data)

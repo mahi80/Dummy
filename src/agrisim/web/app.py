@@ -1110,6 +1110,10 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         notes[kind] = found
         # What was read, so the applicant can see it and say whether it is right.
         draft.setdefault("read", {})[kind] = reading.result.get("fields") or {}
+        faults = reading.problems
+        draft.setdefault("problems", {})[kind] = faults
+        if faults:
+            return [" ".join(faults) + " Or remove it. You can continue once this is settled."]
         if reading.result["result"] == "unreadable":
             return [f"I could not read your {KINDS[kind].label.lower()}; a loan officer will "
                     "check it by eye."]  # fmt: skip
@@ -1133,7 +1137,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
         if case["status"] == INTAKE and kind in KINDS:
             draft = draft_of(case)
             removed = (draft.get("uploads") or {}).pop(kind, None)
-            for part in ("differences", "read"):
+            for part in ("differences", "read", "problems"):
                 (draft.get(part) or {}).pop(kind, None)
             if removed:
                 await save_draft(request, case_id, draft)
@@ -1542,7 +1546,7 @@ def create_web_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/demo-kit/{person_id}/{kind}.pdf")
     async def demo_kit_document(person_id: str, kind: str, mistake: int = 0):
         person = demo_kit.BY_ID.get(person_id)
-        if person is None or kind not in person["documents"]:
+        if person is None or kind not in demo_kit.kinds_of(person):
             raise NotFound
         name = f"{person_id}-{kind.replace('_', '-')}{'-with-mistake' if mistake else ''}.pdf"
         disposition = f'attachment; filename="{name}"'

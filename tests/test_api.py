@@ -168,3 +168,27 @@ def test_what_is_said_on_starting_passes_the_guardrails_first(client):
     ).json()["redirect"].split("/")[-1]  # fmt: skip
     summary = dict(client.get(f"/api/apply/{case_id}/live").json()["summary"])
     assert "For" not in summary and summary["Amount"] == "₹3,00,000"
+
+
+@pytest.mark.anyio
+async def test_mail_goes_through_brevo_when_a_key_is_set(settings, monkeypatch):
+    import dataclasses
+
+    import httpx
+
+    from agrisim import mail
+
+    seen = {}
+
+    def handler(request):
+        seen["key"] = request.headers["api-key"]
+        seen["body"] = request.content
+        return httpx.Response(201, json={"messageId": "x"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        mail.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+    )
+    s = dataclasses.replace(settings, brevo_api_key="k", mail_from="bank@example.com")
+    sent = await mail.Mailer(s).send("a@example.com", "KFS", "Hello", [("kfs.pdf", b"%PDF")])
+    assert sent.ok and seen["key"] == "k" and b"kfs.pdf" in seen["body"]

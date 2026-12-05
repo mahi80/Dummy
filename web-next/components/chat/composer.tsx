@@ -26,6 +26,7 @@ type Doc = {
   doc_id: string | null;
   read?: [string, string][];
   differences?: Difference[];
+  problems?: string[];
 };
 
 type Q = {
@@ -113,7 +114,7 @@ export function IntakeComposer({
         <p className="text-xs text-muted">PDF, PNG or JPEG, up to 5 MB. Each one is read as it arrives and compared with what you told us. Check what was read: if it is wrong, use Edit under Your answers.</p>
         {q.blocked && (
           <p role="alert" className="rounded-xl bg-red-soft px-3 py-2 text-sm text-red">
-            A document does not match what you told us. Upload the right one, use the document&rsquo;s value, or remove it before you continue.
+            A document needs your attention: it could not be read, it is not the right kind, or it does not match what you told us. Upload the right one, use the document&rsquo;s value, or remove it before you continue.
           </p>
         )}
         <Button className="w-full sm:w-auto" disabled={busy || q.blocked} onClick={() => say("__done__")}>
@@ -217,10 +218,11 @@ function DocRow({
   takeValue?: (key: string, value: string) => Promise<void>;
 }) {
   const differs = doc.differences ?? [];
+  const faults = doc.problems ?? [];
   const input = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
   return (
-    <li className={cn("rounded-xl border p-3.5", differs.length ? "border-red/50 bg-red-soft/40" : doc.doc_id ? "border-leaf/40 bg-leaf-soft/60" : "border-line bg-paper")}>
+    <li className={cn("rounded-xl border p-3.5", differs.length || faults.length ? "border-red/50 bg-red-soft/40" : doc.doc_id ? "border-leaf/40 bg-leaf-soft/60" : "border-line bg-paper")}>
       <div className="flex items-start gap-3">
         <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", doc.doc_id ? "bg-leaf text-white" : "bg-surface text-muted")}>
           {doc.doc_id ? <Check className="size-4" strokeWidth={3} /> : <FileUp className="size-4" />}
@@ -269,8 +271,11 @@ function DocRow({
           </dl>
         </div>
       )}
-      {differs.length > 0 && (
+      {(differs.length > 0 || faults.length > 0) && (
         <div className="mt-2.5 space-y-2 text-sm" role="alert">
+          {faults.map((f) => (
+            <p key={f} className="rounded-lg bg-paper px-3 py-2 text-red">{f}</p>
+          ))}
           {differs.map((d) => (
             <div key={d.label} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-paper px-3 py-2">
               <span className="text-red">

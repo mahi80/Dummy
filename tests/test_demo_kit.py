@@ -46,3 +46,15 @@ def test_the_zip_holds_a_sheet_a_readme_and_every_document_twice(client):
         for kind in person["documents"]:
             stem = f"{person['id']}/{kind.replace('_', '-')}"
             assert f"{stem}.pdf" in names and f"{stem}-with-mistake.pdf" in names
+
+
+def test_crop_farmers_also_have_a_dealer_quotation_for_a_tractor_loan(client):
+    from agrisim.documents.ingest import pdf_pages
+    from agrisim.documents.kinds import check
+
+    pdf = client.get("/api/demo-kit/ramesh-crop/tractor_quotation.pdf")
+    assert pdf.status_code == 200
+    result = check("tractor_quotation", "\n".join(pdf_pages(pdf.content)),
+                   {"applicant": {"name": "Ramesh Patel"}, "asset_price": 750_000,
+                    "asset_model": "Swaraj 744 FE"})  # fmt: skip
+    assert result["result"] == "passed", result

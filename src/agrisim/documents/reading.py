@@ -25,6 +25,12 @@ class Reading:
     result: dict
     image_sent: bool = False  # the picture itself went to the model
     media_type: str | None = None
+    tried: bool = False  # the file could have been read: a PDF, or a picture with a model
+
+    @property
+    def problems(self) -> list[str]:
+        """What the applicant must put right that is not one of their answers."""
+        return problems(self.result, tried=self.tried)
 
 
 async def read_upload(memo: Any, kind: str, data: bytes, application: dict, *,
@@ -45,13 +51,15 @@ async def read_upload(memo: Any, kind: str, data: bytes, application: dict, *,
             extracted = await memo.read_document(spec.label, spec.fields, text,
                                                  known=application)  # fmt: skip
         return Reading(kinds.check(kind, text, application, tolerance, extracted),
-                       media_type=media_type)  # fmt: skip
+                       media_type=media_type, tried=True)  # fmt: skip
     if has_model and vision and media_type:
         seen = await memo.read_image(spec.label, spec.fields, data, media_type)
         if seen is not None:
             result = kinds.check(kind, None, application, tolerance, from_image=seen)
-            return Reading(result, image_sent=True, media_type=media_type)
-    return Reading(kinds.check(kind, None, application, tolerance), media_type=media_type)
+            return Reading(result, image_sent=True, media_type=media_type, tried=True)
+    tried = media_type == "application/pdf" or (has_model and vision and bool(media_type))
+    return Reading(kinds.check(kind, None, application, tolerance), media_type=media_type,
+                   tried=tried)  # fmt: skip
 
 
 def differences(result: dict) -> list[dict]:
@@ -63,3 +71,32 @@ def differences(result: dict) -> list[dict]:
         for c in result.get("checks", [])
         if c["result"] == "failed" and c.get("answer")
     ]  # fmt: skip
+
+
+def problems(result: dict, *, tried: bool = True) -> list[str]:
+    """Faults in a document that no answer can settle: the applicant must upload again.
+
+    - It could not be read although it should have been (a PDF, or a picture with a model).
+    - A check failed that is about the document itself, such as an unmasked Aadhaar.
+    """
+    label = result["label"].lower()
+    if result.get("result") == "unreadable":
+        if not tried:
+            return []  # a picture with no model to read it: a person checks it by eye
+        return [f"We could not read your {label}. Upload a clear PDF or a sharp photo of the "
+                "right document."]  # fmt: skip
+    found = []
+    for c in result.get("checks", []):
+        if c["result"] != "failed" or c.get("answer"):
+            continue
+        if c["label"].startswith("Aadhaar is masked"):
+            found.append(
+                "Your Aadhaar shows the full number. Upload a masked Aadhaar, with only "
+                "the last four digits showing (download it from the UIDAI site)."
+            )
+        else:
+            found.append(
+                f"{c['label']}: failed (the document shows {c['found']}). Upload the "
+                "right document."
+            )
+    return found

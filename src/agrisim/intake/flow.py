@@ -45,9 +45,10 @@ FIELD_LABELS = {"name": "Name", "pan": "PAN", "dob": "Born", "aadhaar": "Aadhaar
 
 def unresolved(draft: dict) -> list[str]:
     """Differences between an uploaded document and the answers, not yet settled."""
-    return [f"your {d['document_label'].lower()} shows {d['document']} where you gave "
-            f"{d['typed']} ({d['label'].lower()})"
-            for found in (draft.get("differences") or {}).values() for d in found]  # fmt: skip
+    found = [f"your {d['document_label'].lower()} shows {d['document']} where you gave "
+             f"{d['typed']} ({d['label'].lower()})"
+             for found in (draft.get("differences") or {}).values() for d in found]  # fmt: skip
+    return found + [p for faults in (draft.get("problems") or {}).values() for p in faults]
 
 
 GENDERS = [("female", "Female"), ("male", "Male"), ("other", "Other")]
@@ -307,11 +308,12 @@ class Intake:
             offering = self.offering(draft) or {}
             read = draft.get("read") or {}
             differs = draft.get("differences") or {}
+            faults = draft.get("problems") or {}
             shown["documents"] = [
                 {"key": d, "label": KINDS[d].label, "hint": KINDS[d].hint,
                  "doc_id": (draft.get("uploads") or {}).get(d),
                  "read": [[FIELD_LABELS.get(k, k), str(v)] for k, v in (read.get(d) or {}).items()],
-                 "differences": differs.get(d) or []}
+                 "differences": differs.get(d) or [], "problems": faults.get(d) or []}
                 for d in offering.get("upfront_documents", []) if d in KINDS
             ]  # fmt: skip
             shown["blocked"] = bool(unresolved(draft))

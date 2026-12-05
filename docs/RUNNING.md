@@ -189,7 +189,8 @@ Nothing here needs a language model or an API key. Two settings add one:
 | Setting | Effect | Needs |
 |---|---|---|
 | `AGRISIM_LLM` | The applicant chat understands free text ("I'm Ramesh from Sehore, need a lakh for wheat") and words its questions warmly. Every value it picks out still passes the same validation, it never chooses the product or the consent, and a reworded message is dropped if it adds a number. It also writes a short assessment under the credit memo and words policy answers. | A key, for example `AGRISIM_LLM=anthropic:<model>` with `ANTHROPIC_API_KEY`, or `openai:<model>` with `OPENAI_API_KEY`, in `.env`. Both provider packages are in the Docker image; outside it, `pip install -e ".[llm]"`. |
-| `AGRISIM_SMTP_USER`, `AGRISIM_SMTP_PASSWORD` | Emails the applicant their Key Fact Statement and sanction letter. Without them nothing is sent and the case says so. | A Gmail address and a [Google app password](https://myaccount.google.com/apppasswords) (needs 2-step verification). `AGRISIM_SMTP_HOST`, `AGRISIM_SMTP_PORT` (587) and `AGRISIM_MAIL_FROM` are optional. Render's free plan may block outgoing SMTP. |
+| `AGRISIM_SMTP_USER`, `AGRISIM_SMTP_PASSWORD` | Emails the applicant their Key Fact Statement and sanction letter. Without them nothing is sent and the case says so. | A Gmail address and a [Google app password](https://myaccount.google.com/apppasswords) (needs 2-step verification). `AGRISIM_SMTP_HOST`, `AGRISIM_SMTP_PORT` (587) and `AGRISIM_MAIL_FROM` are optional. Render's free plan blocks outgoing SMTP: use Brevo there. |
+| `AGRISIM_BREVO_API_KEY`, `AGRISIM_MAIL_FROM` | Sends the same emails over HTTPS through Brevo, for hosts that block SMTP. Used instead of SMTP when set. | A free [Brevo](https://www.brevo.com) account: verify your Gmail as a sender, then create an API key (SMTP & API, API keys). `AGRISIM_MAIL_FROM` is that verified address. |
 | `AGRISIM_EMBEDDINGS` | A real embedding model for policy search instead of the hashing embedder. | The same, for example `openai:text-embedding-3-small`. |
 
 ## Deploy on Render
@@ -207,7 +208,8 @@ and pick this repository.
 | `AGRISIM_UNDERWRITERS` | The emails that may sign in as underwriters, comma-separated. Any Google account may apply. |
 | `AGRISIM_CONTACT_EMAIL` | Optional, shown on the privacy page |
 | `AGRISIM_LLM`, `ANTHROPIC_API_KEY` | Optional: the model for the chat, document and photo reading, and the guardrails' self-check |
-| `AGRISIM_SMTP_USER`, `AGRISIM_SMTP_PASSWORD` | Optional: a Gmail address and app password, to email the loan documents (the free plan may block outgoing mail) |
+| `AGRISIM_SMTP_USER`, `AGRISIM_SMTP_PASSWORD` | Not on the free plan: it blocks outgoing SMTP |
+| `AGRISIM_BREVO_API_KEY`, `AGRISIM_MAIL_FROM` | Optional: a Brevo API key and the sender verified in Brevo, to email the loan documents |
 
 In the Google client, add `https://<your app>.onrender.com/auth/callback` (this deploy: `https://agrisim-6wwb.onrender.com`) as a
 redirect URI, and publish the consent screen (*Audience > Publish app*) so any

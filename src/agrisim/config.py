@@ -83,6 +83,8 @@ class Settings:
     smtp_user: str | None = None
     smtp_password: str | None = field(default=None, repr=False)
     mail_from: str | None = None
+    # Or an HTTPS mail API, for hosts that block SMTP (Render's free plan does).
+    brevo_api_key: str | None = field(default=None, repr=False)
     embeddings: str | None = None  # e.g. "openai:text-embedding-3-small"
 
     # Web console sign-in. "auto" uses Google when a client ID is set, else demo sign-in.
@@ -139,6 +141,7 @@ class Settings:
             smtp_user=_env("AGRISIM_SMTP_USER"),
             smtp_password=_env("AGRISIM_SMTP_PASSWORD"),
             mail_from=_env("AGRISIM_MAIL_FROM"),
+            brevo_api_key=_env("AGRISIM_BREVO_API_KEY"),
             embeddings=_env("AGRISIM_EMBEDDINGS"),
             auth=env.get("AGRISIM_AUTH", cls.auth),
             google_client_id=_env("GOOGLE_CLIENT_ID"),
